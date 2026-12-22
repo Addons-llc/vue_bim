@@ -290,3 +290,57 @@ export function finalizeStripeCheckout(sessionId) {
     }),
   })
 }
+
+// Botim Money (PayBy) hosted payment page. Same inputs as Stripe checkout.
+export async function createBotimCheckout(
+  cartItems,
+  deliveryAddress = null,
+  deliveryDate = '',
+  deliverySlot = '',
+  deliveryFee = 0,
+  customerPickup = false,
+) {
+  const customerLocation = await getLiveCustomerLocationPayload()
+
+  return apiRequest('/method/buy_in_minutes.botim_payment.create_botim_checkout', {
+    method: 'POST',
+    body: JSON.stringify({
+      cart_items: serializeCartItems(cartItems),
+      delivery_address: deliveryAddress,
+      delivery_date: deliveryDate,
+      delivery_slot: deliverySlot,
+      customer_location: customerLocation,
+      delivery_fee: normalizeDeliveryFeeValue(deliveryFee),
+      customer_pickup: Boolean(customerPickup),
+      return_origin: getCheckoutReturnOrigin(),
+    }),
+  })
+}
+
+// The server answers this way when it doesn't have the Botim code yet (not deployed).
+function isMissingServerMethod(error) {
+  return /failed to get method|no module named|not whitelisted|has no attribute/i.test(error?.message || '')
+}
+
+// Pay Now always opens the Botim Money payment page. If the server doesn't have the
+// Botim code yet, say so plainly instead of showing the raw server error.
+export async function createOnlineCheckout(...args) {
+  try {
+    return await createBotimCheckout(...args)
+  } catch (error) {
+    if (isMissingServerMethod(error)) {
+      throw new Error('Botim payment is not available on the server yet. Please try again later.')
+    }
+
+    throw error
+  }
+}
+
+export function finalizeBotimCheckout(merchantOrderNo) {
+  return apiRequest('/method/buy_in_minutes.botim_payment.finalize_botim_checkout', {
+    method: 'POST',
+    body: JSON.stringify({
+      merchant_order_no: merchantOrderNo,
+    }),
+  })
+}

@@ -9,6 +9,7 @@ import {
   verifyPhoneOtp,
 } from '../api/authApi'
 import { setCurrentUser } from '../data/authStore'
+import AuthBrandPanel from '../components/auth/AuthBrandPanel.vue'
 
 const OTP_LENGTH = 6
 
@@ -321,6 +322,9 @@ function changePhoneNumber() {
 <template>
   <main class="auth-page signin-page">
     <section class="signin-shell">
+      <AuthBrandPanel />
+
+      <div class="signin-main">
       <header class="signin-hero is-compact">
         <a class="signin-brand" :href="appBase" aria-label="Buy In Minutes home">
           <img class="signin-logo" :src="`${appBase}bim.jpeg`" alt="" />
@@ -411,6 +415,13 @@ function changePhoneNumber() {
           </button>
         </div>
       </section>
+
+        <footer class="signin-legal">
+          © {{ new Date().getFullYear() }} Buy In Minutes ·
+          <RouterLink :to="{ name: 'terms-and-conditions' }">Terms</RouterLink> ·
+          <RouterLink :to="{ name: 'privacy-policy' }">Privacy Policy</RouterLink>
+        </footer>
+      </div>
     </section>
   </main>
 </template>

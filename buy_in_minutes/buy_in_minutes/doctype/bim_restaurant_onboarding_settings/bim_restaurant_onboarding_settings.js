@@ -27,7 +27,9 @@ function saved_first(frm) {
 function create_invitation_template(frm) {
 	if (!saved_first(frm)) return;
 	frappe.confirm(
-		__("Submit the Invitation Message with its two buttons to WhatsApp for approval? Approval usually takes from a few minutes to a day."),
+		frm.doc.invitation_image
+			? __("Submit the Invitation Image, Invitation Message and its two buttons to WhatsApp for approval? Approval usually takes from a few minutes to a day.")
+			: __("Submit the Invitation Message with its two buttons to WhatsApp for approval? Approval usually takes from a few minutes to a day."),
 		() =>
 			frappe.call({
 				method: `${ONBOARDING}.create_invitation_template`,
@@ -37,10 +39,14 @@ function create_invitation_template(frm) {
 					frappe.msgprint({
 						title: __("Submitted for WhatsApp Approval"),
 						indicator: "green",
-						message: __("Template {0}: {1}<br><br>Use Check Template Status to see when it is approved.", [
-							message.sid,
-							frappe.utils.escape_html(message.body),
-						]),
+						message:
+							(message.image_url
+								? `<img src="${frappe.utils.escape_html(message.image_url)}" style="max-width: 200px; display: block; margin-bottom: 10px">`
+								: "") +
+							__("Template {0}: {1}<br><br>Use Check Template Status to see when it is approved.", [
+								message.sid,
+								frappe.utils.escape_html(message.body),
+							]),
 					});
 					frm.reload_doc();
 				},

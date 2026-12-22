@@ -1,478 +1,508 @@
 <script setup>
-import { productRoute } from '../utils/productRoute'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { pageTitle, usePageMeta } from '../composables/usePageMeta'
-import { getProductById, getProducts } from '../api/productApi'
 import { getProductReviews } from '../api/reviewApi'
-import { getSupplierDetails } from '../api/supplierApi'
-import { getSupplierStore, getSupplierStorePortalUrl } from '../api/supplierStoreApi'
-import ProductCard from '../components/product/ProductCard.vue'
+import { getStorefront, getStorefrontHighlights, getStorefrontProducts } from '../api/storefrontApi'
+import SupplierAbout from '../components/supplier/storefront/SupplierAbout.vue'
+import SupplierCategoryGrid from '../components/supplier/storefront/SupplierCategoryGrid.vue'
+import SupplierHero from '../components/supplier/storefront/SupplierHero.vue'
+import SupplierProductGrid from '../components/supplier/storefront/SupplierProductGrid.vue'
+import SupplierProductSection from '../components/supplier/storefront/SupplierProductSection.vue'
+import SupplierReviews from '../components/supplier/storefront/SupplierReviews.vue'
+import SupplierServiceStrip from '../components/supplier/storefront/SupplierServiceStrip.vue'
+import { pageTitle, usePageMeta } from '../composables/usePageMeta'
 import { saveSelectedProduct } from '../data/productSelectionStore'
-import { getSelectedSupplier } from '../data/supplierSelectionStore'
+import { clearStorefrontBrand, setStorefrontBrand } from '../data/storefrontBrand'
+import { productRoute } from '../utils/productRoute'
+
+const PAGE_LENGTH = 12
+const SORTS = ['newest', 'price-asc', 'price-desc']
 
 const route = useRoute()
 const router = useRouter()
-const supplierName = computed(() => String(route.params.supplierName || 'Supplier'))
-const selectedSupplier = computed(() => getSelectedSupplier(supplierName.value))
-const supplierRecord = ref(null)
-const supplierStore = ref(null)
-const supplierPortalUrl = ref('')
-const failedSupplierBannerImage = ref('')
-const isSupplierDescriptionExpanded = ref(false)
-const isSupplierReviewsExpanded = ref(false)
-const isShowingAllSupplierReviews = ref(false)
-const supplierReviews = ref([])
-const productSupplierDetails = computed(() => {
-  const candidateProducts = [
-    selectedSupplier.value?.product,
-    ...(selectedSupplier.value?.products || []),
-    ...loadedProducts.value,
-  ].filter(Boolean)
+const supplierParam = computed(() => String(route.params.supplierName || '').trim())
 
-  for (const product of candidateProducts) {
-    const details = product?.supplierDetails
-    if (!details) {
-      continue
-    }
+/* ---------- State ---------- */
 
-    if (
-      [
-        details.name,
-        details.displayName,
-        product.supplier,
-        product.supplierName,
-      ].filter(Boolean).includes(supplierName.value)
-    ) {
-      return details
-    }
-  }
+const store = ref(null)
+const storeStatus = ref('loading') // loading | ready | not-found | error
+const featured = ref([])
+const featuredMode = ref('featured')
+const picks = ref([])
+const highlightsError = ref(false)
+const products = ref([])
+const total = ref(0)
+const priceBounds = ref(null)
+const productsLoading = ref(true)
+const productsLoadingMore = ref(false)
+const productsError = ref(false)
+const reviews = ref([])
+const pageRoot = ref(null)
 
-  return candidateProducts.find((product) => product?.supplierDetails)?.supplierDetails || {}
-})
-const supplierDetails = computed(() => {
-  const store = supplierStore.value
-  const supplier = supplierRecord.value || {}
-  const selectedDetails = selectedSupplier.value?.details || {}
-  const productDetails = productSupplierDetails.value || {}
+// Each loader ignores answers to requests that a newer one has replaced.
+let storeRequestId = 0
+let productsRequestId = 0
+let highlightsRequestId = 0
+
+/* ---------- Filters live in the URL query ---------- */
+
+const filters = computed(() => {
+  const query = route.query
+  const text = (value) => (Array.isArray(value) ? value[0] : value) || ''
 
   return {
-    ...productDetails,
-    ...selectedDetails,
-    ...supplier,
-    displayName: store?.name || supplier.displayName || selectedDetails.displayName || supplierName.value,
-    storeName: store?.name || selectedDetails.storeName || '',
-    supplier: supplier.supplier || store?.supplier || selectedDetails.supplier || '',
-    image: store?.image || supplier.image || selectedDetails.image || productDetails.image,
-    bannerImage: store?.bannerImage || supplier.bannerImage || selectedDetails.bannerImage || productDetails.bannerImage,
-    phone: store?.contactNumber || supplier.phone || selectedDetails.phone || productDetails.phone,
-    email: store?.email || supplier.email || selectedDetails.email || productDetails.email,
-    website: store?.website || supplier.website || selectedDetails.website || productDetails.website,
-    details:
-      store?.shortDescription
-      || store?.description
-      || store?.supplierDetails
-      || supplier.details
-      || selectedDetails.details
-      || productDetails.details,
-    sellerSince: store?.sellerSince || supplier.sellerSince || selectedDetails.sellerSince || productDetails.sellerSince,
-    primaryColour: store?.primaryColour || selectedDetails.primaryColour,
-    secondaryColour: store?.secondaryColour || selectedDetails.secondaryColour,
+    category: text(query.category),
+    search: text(query.q),
+    minPrice: text(query.min),
+    maxPrice: text(query.max),
+    inStock: text(query.stock) === '1',
+    sort: SORTS.includes(text(query.sort)) ? text(query.sort) : 'newest',
   }
 })
-const loadedProducts = ref([])
-const isLoadingSupplierProducts = ref(false)
-const supplierDisplayName = computed(() => supplierDetails.value.displayName || supplierName.value)
-const supplierBannerImage = computed(() => supplierDetails.value.bannerImage || '')
-const visibleSupplierBannerImage = computed(() =>
-  supplierBannerImage.value && supplierBannerImage.value !== failedSupplierBannerImage.value
-    ? supplierBannerImage.value
-    : '',
-)
-const supplierProductIds = computed(() => new Set(supplierStore.value?.productIds || []))
-const supplierMatchNames = computed(() =>
-  new Set([
-    supplierName.value,
-    supplierRecord.value?.name,
-    supplierRecord.value?.supplier,
-    supplierRecord.value?.displayName,
-    supplierStore.value?.supplier,
-    supplierStore.value?.name,
-    supplierDetails.value.displayName,
-  ].filter(Boolean)),
-)
-const supplierProducts = computed(() => {
-  const products = [
-    ...(selectedSupplier.value?.products || []),
-    ...loadedProducts.value,
-  ]
-  const sourceProduct = selectedSupplier.value?.product
-  const productIds = supplierProductIds.value
-  const matchNames = supplierMatchNames.value
+const filtersKey = computed(() => JSON.stringify(filters.value))
+const hasActiveFilters = computed(() => {
+  const value = filters.value
+  return Boolean(value.search || value.category || value.minPrice || value.maxPrice || value.inStock)
+})
 
-  const relatedProducts = products.filter((product) => {
-    if (productIds.size) {
-      return [
-        product.id,
-        product.itemCode,
-        product.name,
-      ].some((value) => productIds.has(value))
-    }
+function updateFilters(partial, { replace = false } = {}) {
+  const next = { ...filters.value, ...partial }
+  const query = {}
 
-    return matchNames.has(product.supplierName || product.supplier || 'Supplier not set')
-  })
-  const productMap = relatedProducts.reduce((productsById, product) => {
-    if (product?.id) {
-      productsById.set(product.id, product)
-    }
+  if (next.category) query.category = next.category
+  if (next.search) query.q = next.search
+  if (next.minPrice !== '') query.min = next.minPrice
+  if (next.maxPrice !== '') query.max = next.maxPrice
+  if (next.inStock) query.stock = '1'
+  if (next.sort && next.sort !== 'newest') query.sort = next.sort
 
-    return productsById
-  }, new Map())
-
-  const shouldIncludeSourceProduct = sourceProduct?.id && (
-    !productIds.size
-    || [sourceProduct.id, sourceProduct.itemCode, sourceProduct.name].some((value) => productIds.has(value))
-  )
-
-  if (shouldIncludeSourceProduct && !productMap.has(sourceProduct.id)) {
-    productMap.set(sourceProduct.id, sourceProduct)
+  if (JSON.stringify(query) === JSON.stringify(route.query)) {
+    return
   }
 
-  return Array.from(productMap.values()).filter((product) => product.isPublished !== false)
-})
-const supplierInitials = computed(() => supplierDisplayName.value.slice(0, 2).toUpperCase())
-const storeName = computed(() => supplierDetails.value.storeName || '')
-const storeSupplierName = computed(() => supplierDetails.value.supplier || '')
-const supplierPhone = computed(() => supplierDetails.value.phone || '')
-const supplierEmail = computed(() => supplierDetails.value.email || '')
-const supplierWebsite = computed(() => String(
-  supplierPortalUrl.value || supplierDetails.value.website || '',
-).trim())
-const normalizedSupplierWebsite = computed(() => {
-  const website = supplierWebsite.value
-
-  if (!website) {
-    return ''
-  }
-
-  return /^https?:\/\//i.test(website) ? website : `https://${website}`
-})
-const supplierDescription = computed(() => supplierDetails.value.details || '')
-const isSupplierDescriptionLong = computed(() => supplierDescription.value.length > 120)
-const supplierSince = computed(() => supplierDetails.value.sellerSince || '')
-const hasSupplierContact = computed(() =>
-  Boolean(supplierPhone.value || supplierEmail.value),
-)
-const hasSupplierWebsiteLink = computed(() => Boolean(normalizedSupplierWebsite.value))
-const supplierReviewCount = computed(() => supplierReviews.value.length)
-const supplierAverageRating = computed(() => {
-  const ratings = supplierReviews.value
-    .map((review) => Number(review.rating || 0))
-    .filter((rating) => Number.isFinite(rating) && rating > 0)
-
-  if (!ratings.length) {
-    return 0
-  }
-
-  return ratings.reduce((total, rating) => total + rating, 0) / ratings.length
-})
-const supplierAverageRatingLabel = computed(() => {
-  const rating = Number(supplierAverageRating.value || 0)
-
-  if (!Number.isFinite(rating) || rating <= 0) {
-    return '0.0'
-  }
-
-  return rating.toFixed(1)
-})
-const supplierRatingStars = computed(() => {
-  const rating = Math.round(Number(supplierAverageRating.value || 0))
-
-  return '★'.repeat(Math.min(rating, 5)) || '★★★★★'
-})
-const supplierReviewCountLabel = computed(() => {
-  const count = supplierReviewCount.value
-  const suffix = count === 1 ? 'review' : 'reviews'
-
-  return `${count} ${suffix}`
-})
-const visibleSupplierReviews = computed(() => (
-  isShowingAllSupplierReviews.value
-    ? supplierReviews.value
-    : supplierReviews.value.slice(0, 2)
-))
-const hasMoreSupplierReviews = computed(() => supplierReviews.value.length > 2)
-
-function openProductDetails(product) {
-  saveSelectedProduct(product)
-
-  router.push(productRoute(product))
+  router[replace ? 'replace' : 'push']({ query })
 }
 
-function hideBrokenSupplierBanner() {
-  failedSupplierBannerImage.value = supplierBannerImage.value
+function clearFilters() {
+  updateFilters({ category: '', search: '', minPrice: '', maxPrice: '', inStock: false })
 }
 
-function toggleSupplierDescription() {
-  isSupplierDescriptionExpanded.value = !isSupplierDescriptionExpanded.value
+async function scrollToProducts() {
+  await nextTick()
+  document.getElementById('sfp-all-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-function toggleSupplierReviews() {
-  isSupplierReviewsExpanded.value = !isSupplierReviewsExpanded.value
+function selectCategory(category) {
+  updateFilters({ category })
+  scrollToProducts()
+}
 
-  if (!isSupplierReviewsExpanded.value) {
-    isShowingAllSupplierReviews.value = false
+/* ---------- Loading ---------- */
+
+async function loadProducts({ append = false } = {}) {
+  const requestId = ++productsRequestId
+  const supplier = supplierParam.value
+  const value = filters.value
+
+  productsError.value = false
+  if (append) {
+    productsLoadingMore.value = true
+  } else {
+    productsLoading.value = true
   }
-}
-
-function toggleAllSupplierReviews() {
-  isShowingAllSupplierReviews.value = !isShowingAllSupplierReviews.value
-}
-
-async function loadSupplierProducts() {
-  isLoadingSupplierProducts.value = true
 
   try {
-    const [loadedStore, details] = await Promise.all([
-      getSupplierStore(supplierName.value).catch(() => null),
-      getSupplierDetails(supplierName.value).catch(() => null),
-    ])
-
-    supplierStore.value = loadedStore
-    supplierRecord.value = details
-    supplierPortalUrl.value = await getSupplierStorePortalUrl(
-      loadedStore?.storeCode || loadedStore?.id || supplierName.value,
-      details?.supplier || loadedStore?.supplier || supplierName.value,
-    ).catch(() => '')
-
-    const store = supplierStore.value
-    const supplierFilter = supplierRecord.value?.supplier || store?.supplier || supplierName.value
-    supplierReviews.value = await getProductReviews('', supplierFilter).catch(() => [])
-    const products = await getProducts({
-      limit_page_length: 5000,
-      supplier: supplierFilter,
-      supplier_store: store?.storeCode || store?.id,
+    const result = await getStorefrontProducts({
+      supplier,
+      category: value.category,
+      search: value.search,
+      minPrice: value.minPrice,
+      maxPrice: value.maxPrice,
+      inStock: value.inStock,
+      sort: value.sort,
+      start: append ? products.value.length : 0,
+      pageLength: PAGE_LENGTH,
     })
 
-    if (store?.productIds?.length) {
-      const missingProductIds = store.productIds.filter((productId) =>
-        !products.some((product) =>
-          [product.id, product.itemCode, product.name].includes(productId),
-        ),
-      )
-      const associatedProducts = await Promise.all(
-        missingProductIds.map((productId) => getProductById(productId).catch(() => null)),
-      )
-
-      loadedProducts.value = [
-        ...products,
-        ...associatedProducts.filter(Boolean),
-      ]
+    if (requestId !== productsRequestId) {
       return
     }
 
-    loadedProducts.value = products
+    // Load more can overlap items that moved between pages: keep each product once.
+    const seen = new Set(append ? products.value.map((product) => product.id) : [])
+    const incoming = result.items.filter((product) => !seen.has(product.id) && seen.add(product.id))
+
+    products.value = append ? [...products.value, ...incoming] : incoming
+    total.value = result.total
+    priceBounds.value = result.priceBounds
   } catch {
-    supplierRecord.value = null
-    supplierPortalUrl.value = ''
-    supplierReviews.value = []
-    loadedProducts.value = []
-    isSupplierReviewsExpanded.value = false
-    isShowingAllSupplierReviews.value = false
+    if (requestId === productsRequestId) {
+      productsError.value = true
+      if (!append) {
+        products.value = []
+        total.value = 0
+      }
+    }
   } finally {
-    isLoadingSupplierProducts.value = false
+    if (requestId === productsRequestId) {
+      productsLoading.value = false
+      productsLoadingMore.value = false
+    }
   }
 }
 
-onMounted(loadSupplierProducts)
+async function loadHighlights() {
+  const requestId = ++highlightsRequestId
+  highlightsError.value = false
 
-watch(supplierName, () => {
-  supplierRecord.value = null
-  supplierStore.value = null
-  supplierPortalUrl.value = ''
-  supplierReviews.value = []
-  loadedProducts.value = []
-  failedSupplierBannerImage.value = ''
-  isSupplierDescriptionExpanded.value = false
-  isSupplierReviewsExpanded.value = false
-  isShowingAllSupplierReviews.value = false
-  loadSupplierProducts()
+  try {
+    const result = await getStorefrontHighlights(supplierParam.value)
+
+    if (requestId === highlightsRequestId) {
+      featured.value = result.featured
+      featuredMode.value = result.featuredMode
+      picks.value = result.picks
+    }
+  } catch {
+    if (requestId === highlightsRequestId) {
+      highlightsError.value = true
+    }
+  }
+}
+
+async function loadReviews(supplier) {
+  const loaded = await getProductReviews('', supplier).catch(() => [])
+
+  if (store.value && (store.value.supplier || store.value.id) === supplier) {
+    reviews.value = loaded
+  }
+}
+
+function resetStore() {
+  store.value = null
+  featured.value = []
+  featuredMode.value = 'featured'
+  picks.value = []
+  highlightsError.value = false
+  products.value = []
+  total.value = 0
+  priceBounds.value = null
+  productsError.value = false
+  reviews.value = []
+}
+
+async function loadStore() {
+  const requestId = ++storeRequestId
+  resetStore()
+  storeStatus.value = 'loading'
+  productsLoading.value = true
+
+  try {
+    const result = await getStorefront(supplierParam.value)
+
+    if (requestId !== storeRequestId) {
+      return
+    }
+
+    if (!result.found) {
+      storeStatus.value = 'not-found'
+      return
+    }
+
+    store.value = result
+    storeStatus.value = 'ready'
+
+    if (result.productCount) {
+      loadProducts()
+      loadHighlights()
+    }
+
+    loadReviews(result.supplier || result.id)
+  } catch {
+    if (requestId === storeRequestId) {
+      storeStatus.value = 'error'
+    }
+  }
+}
+
+// A new supplier clears the old data and loads everything; a new query reloads the list only.
+watch([supplierParam, filtersKey], ([supplier], [previousSupplier] = []) => {
+  // Leaving for another page changes the route before this page unmounts.
+  if (route.name !== 'supplier-details') {
+    return
+  }
+
+  if (supplier !== previousSupplier) {
+    loadStore()
+    return
+  }
+
+  if (storeStatus.value === 'ready' && store.value?.productCount) {
+    loadProducts()
+  }
+}, { immediate: true })
+
+/* ---------- Derived ---------- */
+
+const rating = computed(() => {
+  const ratings = reviews.value.map((review) => review.rating).filter((value) => value > 0)
+  return {
+    count: ratings.length,
+    average: ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : 0,
+  }
+})
+const hasProducts = computed(() => Boolean(store.value?.productCount))
+const showDiscovery = computed(() => hasProducts.value && !hasActiveFilters.value)
+const featuredTitle = computed(() => (featuredMode.value === 'new' ? 'New Arrivals' : 'Featured Products'))
+const featuredEyebrow = computed(() => (featuredMode.value === 'new' ? 'Just arrived' : 'Selected for you'))
+
+function openProductDetails(product) {
+  saveSelectedProduct(product)
+  router.push(productRoute(product))
+}
+
+/* ---------- Sticky offset (the site header height changes with the screen) ---------- */
+
+let headerResizeObserver = null
+
+function trackHeaderHeight() {
+  const header = document.querySelector('.app-header')
+
+  if (!header || !pageRoot.value) {
+    return
+  }
+
+  const apply = () => pageRoot.value?.style.setProperty('--sfp-header-offset', `${header.offsetHeight}px`)
+  apply()
+
+  if (typeof ResizeObserver !== 'undefined') {
+    headerResizeObserver = new ResizeObserver(apply)
+    headerResizeObserver.observe(header)
+  }
+}
+
+onMounted(async () => {
+  await nextTick()
+  trackHeaderHeight()
 })
 
-usePageMeta(() => ({
-  title: pageTitle(supplierDisplayName.value),
-  description:
-    supplierDetails.value.details
-    || `Shop products from ${supplierDisplayName.value} on Buy In Minutes, delivered in minutes.`,
-  image: supplierDetails.value.image,
-  path: route.path,
-}))
+/* ---------- Site header shows this store's logo ---------- */
+
+watch(
+  () => (storeStatus.value === 'ready' && store.value ? store.value : null),
+  (value) => {
+    if (value) {
+      setStorefrontBrand({ logo: value.logo, name: value.name, path: route.path })
+    } else {
+      clearStorefrontBrand()
+    }
+  },
+  { immediate: true },
+)
+
+/* ---------- SEO ---------- */
+
+// Keep in step with storefront_description() in buy_in_minutes/storefront.py.
+function storefrontDescription(value) {
+  if (value.description) {
+    return value.description
+  }
+
+  const categories = value.categories.slice(0, 3).map((category) => category.name)
+  let text = value.productCount
+    ? `Shop ${value.productCount} ${value.productCount === 1 ? 'product' : 'products'} from ${value.name}`
+    : `Shop ${value.name}`
+
+  if (value.area) text += ` in ${value.area}`
+  if (categories.length) text += `: ${categories.join(', ')}`
+
+  return `${text}. Delivered in minutes with Buy In Minutes.`
+}
+
+usePageMeta(() => {
+  if (storeStatus.value === 'ready' && store.value) {
+    return {
+      title: pageTitle(store.value.name),
+      description: storefrontDescription(store.value),
+      image: store.value.logo,
+      path: route.path,
+    }
+  }
+
+  if (storeStatus.value === 'not-found') {
+    return { title: pageTitle('Store not found'), path: route.path, noindex: true }
+  }
+
+  return null
+})
+
+const JSON_LD_ID = 'sfp-store-json-ld'
+
+function removeJsonLd() {
+  document.getElementById(JSON_LD_ID)?.remove()
+}
+
+// Store structured data with confirmed fields only. The server renders the same block on a
+// first visit, so skip it when that one is already on the page.
+watchEffect(() => {
+  removeJsonLd()
+
+  const value = store.value
+  if (storeStatus.value !== 'ready' || !value) {
+    return
+  }
+
+  const serverBlock = [...document.querySelectorAll('script[type="application/ld+json"]')]
+    .some((element) => element.textContent.includes('"Store"') && element.textContent.includes(value.name))
+  if (serverBlock) {
+    return
+  }
+
+  const data = {
+    '@context': 'https://schema.org',
+    '@type': 'Store',
+    name: value.name,
+    url: window.location.href.split('?')[0],
+    description: storefrontDescription(value),
+  }
+  if (value.logo) data.image = new URL(value.logo, window.location.origin).href
+  if (value.service.supportPhone) data.telephone = value.service.supportPhone
+  if (value.area) data.address = { '@type': 'PostalAddress', addressLocality: value.area, addressCountry: 'AE' }
+  if (value.openingTime && value.closingTime) data.openingHours = `Mo-Su ${value.openingTime}-${value.closingTime}`
+  if (rating.value.count) {
+    data.aggregateRating = {
+      '@type': 'AggregateRating',
+      ratingValue: rating.value.average.toFixed(1),
+      reviewCount: rating.value.count,
+    }
+  }
+
+  const element = document.createElement('script')
+  element.id = JSON_LD_ID
+  element.type = 'application/ld+json'
+  element.textContent = JSON.stringify(data)
+  document.head.appendChild(element)
+})
+
+onBeforeUnmount(() => {
+  clearStorefrontBrand()
+  headerResizeObserver?.disconnect()
+  removeJsonLd()
+})
 </script>
 
 <template>
-  <section
-    class="supplier-detail-page"
-  >
-    <aside class="supplier-profile-panel">
-      <div class="supplier-profile-header">
-        <span class="supplier-profile-logo">
-          <img
-            v-if="supplierDetails.image"
-            :src="supplierDetails.image"
-            :alt="`${supplierDisplayName} logo`"
-          />
-          <span v-else>{{ supplierInitials }}</span>
+  <div ref="pageRoot" class="sfp-page">
+    <!-- Loading -->
+    <div v-if="storeStatus === 'loading'" class="sfp-loading" aria-busy="true">
+      <span class="sfp-visually-hidden" role="status">Loading store…</span>
+      <span class="sfp-skeleton is-hero" aria-hidden="true" />
+      <ul class="sfp-product-grid" aria-hidden="true">
+        <li v-for="index in 4" :key="index" class="sfp-skeleton-card">
+          <span class="sfp-skeleton is-image" />
+          <span class="sfp-skeleton is-line" />
+          <span class="sfp-skeleton is-line is-short" />
+        </li>
+      </ul>
+    </div>
+
+    <!-- Supplier not found -->
+    <div v-else-if="storeStatus === 'not-found'" class="sfp-state is-page">
+      <h1>We couldn't find this store</h1>
+      <p>The link may be wrong, or the store is no longer on Buy In Minutes.</p>
+      <RouterLink class="sfp-btn is-dark" :to="{ name: 'stores' }">Browse all stores</RouterLink>
+    </div>
+
+    <!-- API error -->
+    <div v-else-if="storeStatus === 'error'" class="sfp-state is-page" role="alert">
+      <h1>Something went wrong</h1>
+      <p>We couldn't load this store. Check your connection and try again.</p>
+      <button class="sfp-btn is-dark" type="button" @click="loadStore">Try again</button>
+    </div>
+
+    <template v-else-if="store">
+      <!-- The page's only H1: the store's own header row was removed, the site header carries its logo. -->
+      <h1 class="sfp-visually-hidden">{{ store.name }}</h1>
+
+      <p v-if="store.isOpen === false" class="sfp-notice" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+        <span>
+          {{ store.name }} is closed right now<template v-if="store.openingTime"> and opens at {{ store.openingTime }}</template>.
+          You can still browse the store.
         </span>
-        <h1>{{ supplierDisplayName }}</h1>
-      </div>
-      <div v-if="hasSupplierContact" class="supplier-profile-contact">
-        <span v-if="supplierPhone">☏ {{ supplierPhone }}</span>
-        <span v-if="supplierEmail">✉ {{ supplierEmail }}</span>
-      </div>
+      </p>
 
-      <section class="supplier-profile-info" aria-label="Supplier information">
-        <div v-if="storeName" class="supplier-profile-info-row">
-          <span>Store Name</span>
-          <p>{{ storeName }}</p>
-        </div>
-        <div v-if="storeSupplierName" class="supplier-profile-info-row">
-          <span>Supplier</span>
-          <p>{{ storeSupplierName }}</p>
-        </div>
-        <div class="supplier-profile-info-row supplier-front-view-row">
-          <span>Supplier Website</span>
-          <a
-            v-if="hasSupplierWebsiteLink"
-            class="supplier-front-view-link"
-            :href="normalizedSupplierWebsite"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Visit website
-          </a>
-          <button
-            v-else
-            class="supplier-front-view-link is-disabled"
-            type="button"
-            disabled
-          >
-            -
-          </button>
-          <div v-if="supplierReviewCount" class="supplier-profile-reviews-wrap">
-            <button
-              class="supplier-profile-reviews-toggle"
-              type="button"
-              :aria-expanded="isSupplierReviewsExpanded"
-              @click="toggleSupplierReviews"
-            >
-              <span class="supplier-profile-reviews-label">Customer Reviews</span>
-              <span class="supplier-profile-reviews-count">{{ supplierReviewCountLabel }}</span>
-              <span class="supplier-profile-reviews-icon" aria-hidden="true">
-                {{ isSupplierReviewsExpanded ? '▴' : '▾' }}
-              </span>
-            </button>
-            <div
-              v-if="isSupplierReviewsExpanded"
-              class="supplier-profile-reviews-list"
-            >
-              <article
-                v-for="review in visibleSupplierReviews"
-                :key="review.id"
-                class="supplier-profile-review-card"
-              >
-                <div class="supplier-profile-review-header">
-                  <strong>{{ review.customerName }}</strong>
-                  <span>{{ '★'.repeat(review.rating) || 'No rating' }}</span>
-                </div>
-                <p>{{ review.description }}</p>
-              </article>
-              <button
-                v-if="hasMoreSupplierReviews"
-                class="supplier-profile-reviews-more"
-                type="button"
-                @click="toggleAllSupplierReviews"
-              >
-                {{ isShowingAllSupplierReviews ? 'Show less' : 'Show more' }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div v-if="supplierSince" class="supplier-profile-since">
-        <span>Seller Since</span>
-        <strong>{{ supplierSince }}</strong>
-      </div>
-    </aside>
-
-    <main class="supplier-store-main">
-      <div class="supplier-store-banner">
-        <img
-          v-if="visibleSupplierBannerImage"
-          :key="visibleSupplierBannerImage"
-          class="supplier-store-banner-image"
-          :src="visibleSupplierBannerImage"
-          :alt="`${supplierDisplayName} banner`"
-          @error="hideBrokenSupplierBanner"
+      <template v-if="showDiscovery">
+        <SupplierHero
+          :banners="store.banners"
+          :store-name="store.name"
+          :logo="store.logo"
+          @shop="scrollToProducts"
         />
-        <span class="supplier-banner-logo">
-          <img
-            v-if="supplierDetails.image"
-            :src="supplierDetails.image"
-            :alt="`${supplierDisplayName} logo`"
-          />
-          <span v-else>{{ supplierInitials }}</span>
-        </span>
-        <strong>{{ supplierDisplayName }}</strong>
+
+        <SupplierCategoryGrid
+          v-if="store.categories.length >= 2"
+          :categories="store.categories"
+          @select="selectCategory"
+        />
+
+        <SupplierProductSection
+          v-if="featured.length || highlightsError"
+          section-id="sfp-featured"
+          :eyebrow="featuredEyebrow"
+          :title="featuredTitle"
+          :products="featured"
+          :error="highlightsError"
+          @select="openProductDetails"
+          @retry="loadHighlights"
+        />
+
+        <SupplierProductSection
+          v-if="picks.length >= 4"
+          section-id="sfp-picks"
+          eyebrow="Trending now"
+          :title="`${store.name} Picks`"
+          :products="picks"
+          layout="row"
+          soft
+          @select="openProductDetails"
+        />
+      </template>
+
+      <SupplierHero
+        v-else-if="!hasProducts"
+        :banners="store.banners"
+        :store-name="store.name"
+        :logo="store.logo"
+        @shop="scrollToProducts"
+      />
+
+      <SupplierProductGrid
+        v-if="hasProducts"
+        :products="products"
+        :total="total"
+        :loading="productsLoading"
+        :loading-more="productsLoadingMore"
+        :error="productsError"
+        :categories="store.categories"
+        :price-bounds="priceBounds"
+        :filters="filters"
+        :has-active-filters="hasActiveFilters"
+        @update-filters="updateFilters"
+        @clear="clearFilters"
+        @load-more="loadProducts({ append: true })"
+        @retry="loadProducts"
+        @select="openProductDetails"
+      />
+      <div v-else id="sfp-all-products" class="sfp-state">
+        <h2>This store is adding products soon</h2>
+        <p>Check back shortly, or explore other stores in the meantime.</p>
+        <RouterLink class="sfp-btn is-outline" :to="{ name: 'stores' }">Browse all stores</RouterLink>
       </div>
 
-      <section class="supplier-store-overview">
-        <div
-          v-if="supplierDescription"
-          class="supplier-store-description"
-          aria-label="Supplier description"
-        >
-          <h2>About {{ supplierDisplayName }}</h2>
-          <p :class="{ 'is-collapsed': !isSupplierDescriptionExpanded && isSupplierDescriptionLong }">
-            {{ supplierDescription }}
-          </p>
-          <button
-            v-if="isSupplierDescriptionLong"
-            class="supplier-description-toggle"
-            type="button"
-            @click="toggleSupplierDescription"
-          >
-            {{ isSupplierDescriptionExpanded ? 'Read less' : 'Read more' }}
-          </button>
-        </div>
-
-        <div class="supplier-ratings-panel" aria-label="Supplier ratings">
-          <div class="supplier-ratings-header">
-            <div class="supplier-rating-score">
-              <strong>{{ supplierAverageRatingLabel }}</strong>
-              <span>{{ supplierRatingStars }}</span>
-              <small>{{ supplierReviewCountLabel }}</small>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="supplier-products-panel">
-        <h2>Products by {{ supplierDisplayName }}</h2>
-        <p v-if="isLoadingSupplierProducts" class="dashboard-message">
-          Loading more products...
-        </p>
-        <div v-if="supplierProducts.length" class="supplier-products-grid">
-          <ProductCard
-            v-for="product in supplierProducts"
-            :key="product.id"
-            :product="product"
-            compact
-            @select="openProductDetails"
-          />
-        </div>
-        <p v-else class="dashboard-message">No published products found for this supplier.</p>
-      </section>
-    </main>
-  </section>
+      <SupplierReviews :reviews="reviews" :store-name="store.name" />
+      <SupplierAbout :store="store" />
+      <SupplierServiceStrip />
+    </template>
+  </div>
 </template>

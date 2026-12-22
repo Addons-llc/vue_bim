@@ -5,7 +5,7 @@ import { getCurrentUser, hasPersistedPhoneAuthState, restoreLoginSession } from 
 import { getCustomerToSupplierDistanceKm, LOCATION_UPDATED_EVENT } from '../api/deliveryEta'
 import {
   createCashOnDeliveryOrder,
-  createStripeCheckoutSession,
+  createOnlineCheckout,
   resumeCheckoutSession,
   storeCheckoutResumeToken,
 } from '../api/paymentApi'
@@ -133,6 +133,57 @@ const deliveryDatePrompt = computed(() =>
 const deliveryDateMin = computed(() => getTodayDateValue())
 const deliveryDateMax = computed(() => undefined)
 const rfqRequiredDatePrompt = computed(() => 'Choose required date')
+// Quick-pick pills for the next 7 days; "Other date" opens the native picker for later dates.
+const QUICK_DATE_COUNT = 7
+const quickDateOptions = computed(() => {
+  const start = new Date(`${deliveryDateMin.value}T00:00:00`)
+
+  return Array.from({ length: QUICK_DATE_COUNT }, (_, offset) => {
+    const date = new Date(start)
+    date.setDate(start.getDate() + offset)
+    const value = [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, '0'),
+      String(date.getDate()).padStart(2, '0'),
+    ].join('-')
+    const dayLabel = offset === 0
+      ? 'Today'
+      : offset === 1
+        ? 'Tomorrow'
+        : new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(date)
+
+    return {
+      value,
+      dayLabel,
+      dateLabel: new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' }).format(date),
+    }
+  })
+})
+const isOtherDeliveryDateSelected = computed(() =>
+  Boolean(selectedDeliveryDate.value)
+  && !quickDateOptions.value.some((option) => option.value === selectedDeliveryDate.value),
+)
+const deliveryMethodSubtitle = computed(() => {
+  if (isDeliveryDistanceLoading.value) {
+    return 'To your door · calculating fee...'
+  }
+
+  return deliveryFee.value
+    ? `To your door · ${formatCurrency(deliveryFee.value)}`
+    : 'To your door'
+})
+
+function selectQuickDeliveryDate(value) {
+  selectedDeliveryDate.value = value
+}
+
+function quickDateLabel(value) {
+  const date = new Date(`${value}T00:00:00`)
+
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' }).format(date)
+}
 const selectedDeliveryAddress = computed(() =>
   customerAddresses.value.find((address) => address.isDefault)
   || customerAddresses.value[0]
@@ -584,7 +635,16 @@ async function ensureCheckoutSession() {
 }
 
 function isAuthenticationError(error) {
-  return /please sign in|authentication|session|login/i.test(error?.message || '')
+  // Only a real login problem. A bare "session" match also caught Stripe's
+  // "Checkout Session" errors and hid them behind "Session restored".
+  const message = error?.message || ''
+  if (error?.status === 401) {
+    return true
+  }
+  if (error?.status === 403 && /log ?in|sign in|session|not permitted|authentication/i.test(message)) {
+    return true
+  }
+  return /please (sign|log) ?in|session (has )?expired|not logged in/i.test(message)
 }
 
 async function startStripeCheckout() {
@@ -640,7 +700,7 @@ async function startStripeCheckout() {
       deliveryDate: selectedDeliveryDate.value,
       deliverySlot: effectiveDeliverySlot.value,
     })
-    const response = await createStripeCheckoutSession(
+    const response = await createOnlineCheckout(
       cartProducts.value,
       selectedDeliveryAddress.value,
       selectedDeliveryDate.value,
@@ -948,426 +1008,400 @@ watch(
 </script>
 
 <template>
-  <section class="cart-page" @touchstart.passive="() => {}">
-    <header class="cart-heading">
+  <section class="bim-cart" @touchstart.passive="() => {}">
+    <header class="bim-cart-titlebar">
       <div>
-        <h1>Your cart</h1>
-        <p v-if="cartProducts.length">
-          {{ totalLines }} {{ totalLines === 1 ? 'item' : 'items' }} · {{ totalUnits }} {{ totalUnits === 1 ? 'unit' : 'units' }}
+        <h1>Your Shopping Cart</h1>
+        <p v-if="cartProducts.length" class="bim-cart-meta">
+          {{ totalLines }} {{ totalLines === 1 ? 'product' : 'products' }} · {{ totalUnits }} {{ totalUnits === 1 ? 'item' : 'items' }}
         </p>
       </div>
       <button
         v-if="cartProducts.length"
-        class="cart-heading-link"
+        class="bim-cart-link"
         type="button"
         @click="$emit('continueShopping')"
       >
-        Continue shopping
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+        Continue Shopping
       </button>
     </header>
 
-    <div v-if="cartProducts.length" class="cart-page-grid">
-      <div class="cart-main-column">
-        <section class="cart-items-panel" aria-label="Cart items">
+    <div v-if="cartProducts.length" class="bim-cart-grid">
+      <div class="bim-cart-main">
+        <section class="bim-cart-card bim-cart-items" aria-label="Cart items">
           <article
             v-for="item in cartProducts"
             :key="item.id"
-            class="cart-page-item"
+            class="bim-cart-item"
           >
-            <img class="cart-page-item-image" :src="item.image" :alt="item.name" />
-
-            <div class="cart-page-item-info">
-              <div class="cart-page-item-head">
-                <div class="cart-page-item-copy">
-                  <h2>{{ item.name }}</h2>
-                  <p v-if="item.size" class="cart-page-item-size">Size: {{ item.size }}</p>
+            <div class="bim-cart-item-main">
+              <img class="bim-cart-item-image" :src="item.image" :alt="item.name" />
+              <div class="bim-cart-item-info">
+                <h3>{{ item.name }}</h3>
+                <p v-if="item.size" class="bim-cart-item-size">{{ item.size }}</p>
+                <div class="bim-cart-item-price">
+                  <strong>{{ formatCurrency(item.price) }}</strong>
+                  <s v-if="item.oldPrice && item.oldPrice > item.price">{{ formatCurrency(item.oldPrice) }}</s>
+                  <span>/ unit</span>
                 </div>
-              </div>
-              <div class="cart-page-item-price">
-                <strong>{{ formatCurrency(item.price) }}</strong>
-                <span v-if="item.oldPrice && item.oldPrice > item.price">{{ formatCurrency(item.oldPrice) }}</span>
-              </div>
-              <div v-if="getItemLineSavings(item)" class="cart-page-item-meta">
-                <span class="cart-page-item-saving">
-                  Save {{ formatCurrency(getItemLineSavings(item)) }}
-                </span>
+                <div class="bim-cart-item-links">
+                  <span v-if="getItemLineSavings(item)" class="bim-cart-pill is-success">
+                    Save {{ formatCurrency(getItemLineSavings(item)) }}
+                  </span>
+                  <button
+                    class="bim-cart-remove"
+                    type="button"
+                    @click="removeCartItem(item.id)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+                    Remove
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="cart-page-item-actions">
-              <div class="cart-quantity" :aria-label="`${item.name} quantity`">
+            <div class="bim-cart-item-side">
+              <div class="bim-cart-stepper" :aria-label="`${item.name} quantity`">
                 <button
                   type="button"
-                  :aria-label="`Decrease ${item.name} quantity`"
+                  :aria-label="item.quantity === 1 ? `Remove ${item.name}` : `Decrease ${item.name} quantity`"
                   @click="updateCartProductQuantity(item.id, item.quantity - 1)"
                 >
-                  -
+                  <svg v-if="item.quantity === 1" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+                  <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
                 </button>
                 <span :key="item.quantity">{{ item.quantity }}</span>
                 <button
+                  class="is-primary"
                   type="button"
                   :aria-label="`Increase ${item.name} quantity`"
                   @click="updateCartProductQuantity(item.id, item.quantity + 1)"
                 >
-                  +
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 </button>
               </div>
+              <strong class="bim-cart-item-total">{{ formatCurrency(getItemLineTotal(item)) }}</strong>
             </div>
           </article>
         </section>
 
-        <ItemSuggestions :item-codes="cartSuggestionItemCodes" />
+        <section v-if="!isRfqCart" class="bim-cart-card bim-cart-section">
+          <h2 class="bim-cart-heading">{{ isCustomerPickup ? 'Pickup Details' : 'Delivery Details' }}</h2>
 
-        <section v-if="!isRfqCart" class="cart-panel">
-          <h2 class="cart-panel-title">{{ isCustomerPickup ? 'Pickup details' : 'Delivery details' }}</h2>
-          <section class="cart-delivery-options" aria-label="Delivery schedule">
-              <div class="cart-fulfillment-mode" role="group" aria-label="Choose how you would like to receive your order">
-                <p class="cart-fulfillment-title">How would you like to receive your order?</p>
-                <div class="cart-fulfillment-options">
-                  <button
-                    class="cart-fulfillment-option"
-                    :class="{ 'is-selected': fulfillmentMode === 'delivery' }"
-                    type="button"
-                    @click="selectFulfillmentMode('delivery')"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="7.5" cy="18" r="1.5" />
-                      <circle cx="17.5" cy="18" r="1.5" />
-                      <path d="M2.5 4.5h10v9h-10zM12.5 8.5h4l3 3v2h-7zM5 8h3M4 11h2" />
-                    </svg>
-                    <span>Delivery</span>
-                  </button>
-                  <button
-                    class="cart-fulfillment-option"
-                    :class="{ 'is-selected': fulfillmentMode === 'pickup' }"
-                    type="button"
-                    @click="selectFulfillmentMode('pickup')"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M5 8.5h14v10H5zM8 8.5V7a4 4 0 0 1 8 0v1.5M9 13h6" />
-                    </svg>
-                    <span>Customer Pickup</span>
-                  </button>
+          <div class="bim-cart-block">
+            <p class="bim-cart-label">How would you like to receive your order?</p>
+            <div class="bim-cart-methods" role="group" aria-label="Choose how you would like to receive your order">
+              <button
+                class="bim-cart-option"
+                :class="{ 'is-selected': fulfillmentMode === 'delivery' }"
+                type="button"
+                :aria-pressed="fulfillmentMode === 'delivery'"
+                @click="selectFulfillmentMode('delivery')"
+              >
+                <span class="bim-cart-option-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M2.5 5.5h11v10h-11zM13.5 9.5h4l3 3v3h-7z" /><circle cx="6.5" cy="17.5" r="1.8" /><circle cx="17" cy="17.5" r="1.8" /></svg>
+                </span>
+                <span class="bim-cart-option-copy">
+                  <strong>Home Delivery</strong>
+                  <small>{{ deliveryMethodSubtitle }}</small>
+                </span>
+                <span class="bim-cart-check" aria-hidden="true"></span>
+              </button>
+              <button
+                class="bim-cart-option"
+                :class="{ 'is-selected': fulfillmentMode === 'pickup' }"
+                type="button"
+                :aria-pressed="fulfillmentMode === 'pickup'"
+                @click="selectFulfillmentMode('pickup')"
+              >
+                <span class="bim-cart-option-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5v10h16v-10M9.5 19.5v-5h5v5" /></svg>
+                </span>
+                <span class="bim-cart-option-copy">
+                  <strong>Customer Pickup</strong>
+                  <small>Collect from the store · Free</small>
+                </span>
+                <span class="bim-cart-check" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bim-cart-block is-divided" aria-label="Delivery address">
+            <div class="bim-cart-block-head">
+              <p class="bim-cart-label">Delivery Address</p>
+              <button
+                class="bim-cart-ghost-button"
+                type="button"
+                @click="hasDeliveryAddress ? goToManageAddresses() : goToAddAddress()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
+                {{ hasDeliveryAddress ? 'Change Address' : 'Add Address' }}
+              </button>
+            </div>
+
+            <div v-if="selectedDeliveryAddress" class="bim-cart-info-card">
+              <div class="bim-cart-info-copy">
+                <div class="bim-cart-badges">
+                  <span class="bim-cart-pill is-success">{{ selectedDeliveryAddress.label }}</span>
+                  <span v-if="selectedDeliveryAddress.isDefault" class="bim-cart-pill is-outline">Default</span>
+                </div>
+                <p class="bim-cart-info-title">
+                  {{ selectedDeliveryAddress.contactName }}<span v-if="selectedDeliveryAddress.phone"> · {{ selectedDeliveryAddress.phone }}</span>
+                </p>
+                <p v-if="selectedDeliveryAddressSummary" class="bim-cart-info-text">
+                  {{ selectedDeliveryAddressSummary }}
+                </p>
+                <div v-if="isAddressExpanded" class="bim-cart-address-details">
+                  <p v-if="selectedDeliveryAddress.apartmentOfficeName">
+                    {{ selectedDeliveryAddress.label === 'Office' ? 'Office name' : 'Apartment name' }}:
+                    {{ selectedDeliveryAddress.apartmentOfficeName }}
+                  </p>
+                  <p v-if="selectedDeliveryAddress.apartmentOfficeNo">
+                    {{ selectedDeliveryAddress.label === 'Office' ? 'Office no' : 'Apartment no' }}:
+                    {{ selectedDeliveryAddress.apartmentOfficeNo }}
+                  </p>
+                  <p v-if="selectedDeliveryAddress.building">Building / villa: {{ selectedDeliveryAddress.building }}</p>
+                  <p v-if="selectedDeliveryAddress.street">Street: {{ selectedDeliveryAddress.street }}</p>
+                  <p v-if="selectedDeliveryAddress.area">Area: {{ selectedDeliveryAddress.area }}</p>
+                  <p v-if="selectedDeliveryAddress.landmark">Landmark: {{ selectedDeliveryAddress.landmark }}</p>
+                  <p v-if="selectedDeliveryAddress.emirate">Emirate: {{ selectedDeliveryAddress.emirate }}</p>
                 </div>
               </div>
+              <button
+                class="bim-cart-icon-button"
+                type="button"
+                :aria-label="isAddressExpanded ? 'Hide full address' : 'Show full address'"
+                :aria-expanded="isAddressExpanded"
+                @click="isAddressExpanded = !isAddressExpanded"
+              >
+                <svg :class="{ 'is-expanded': isAddressExpanded }" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
+              </button>
+            </div>
+            <p v-else class="bim-cart-empty-note">
+              No saved delivery address found. Add one before checkout.
+            </p>
+          </div>
 
-              <section v-if="!isRfqCart" class="cart-address-card" aria-label="Choose Address">
-                <div class="cart-address-header">
-                  <div>
-                    <h3>Choose Address</h3>
-                  </div>
-                  <button
-                    class="cart-address-action"
-                    type="button"
-                    @click="hasDeliveryAddress ? goToManageAddresses() : goToAddAddress()"
-                  >
-                    {{ hasDeliveryAddress ? 'Change' : 'Add address' }}
-                  </button>
-                </div>
+          <div
+            v-if="isCustomerPickup && pickupLocations.length"
+            class="bim-cart-block is-divided"
+            aria-label="Pickup location"
+          >
+            <p class="bim-cart-label">Pickup Store Location</p>
+            <div
+              v-for="location in pickupLocations"
+              :key="`${location.supplierName}-${location.supplierAddress}`"
+              class="bim-cart-info-card"
+            >
+              <div class="bim-cart-info-copy">
+                <p class="bim-cart-info-title">{{ location.supplierName }}</p>
+                <p class="bim-cart-info-text">{{ location.supplierAddress }}</p>
+              </div>
+              <span class="bim-cart-info-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5v10h16v-10M9.5 19.5v-5h5v5" /></svg>
+              </span>
+            </div>
+          </div>
 
-                <template v-if="selectedDeliveryAddress">
-                  <div class="cart-address-body">
-                    <div class="cart-address-summary-row">
-                      <div class="cart-address-summary-copy">
-                        <div class="cart-address-badges">
-                          <span class="cart-address-label">{{ selectedDeliveryAddress.label }}</span>
-                          <span v-if="selectedDeliveryAddress.isDefault" class="cart-address-default">Default</span>
-                        </div>
-                        <p class="cart-address-line">
-                          {{ selectedDeliveryAddress.contactName }}<span v-if="selectedDeliveryAddress.phone"> · {{ selectedDeliveryAddress.phone }}</span>
-                        </p>
-                        <p v-if="selectedDeliveryAddressSummary" class="cart-address-line">
-                          {{ selectedDeliveryAddressSummary }}
-                        </p>
-                      </div>
-                      <button
-                        class="cart-address-toggle"
-                        type="button"
-                        :aria-label="isAddressExpanded ? 'Hide full address' : 'Show full address'"
-                        :aria-expanded="isAddressExpanded"
-                        @click="isAddressExpanded = !isAddressExpanded"
-                      >
-                        <svg
-                          viewBox="0 0 20 20"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.8"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          :class="{ 'is-expanded': isAddressExpanded }"
-                          aria-hidden="true"
-                        >
-                          <path d="M6 8l4 4 4-4" />
-                        </svg>
-                      </button>
-                    </div>
-                    <div v-if="isAddressExpanded" class="cart-address-details">
-                      <p v-if="selectedDeliveryAddress.apartmentOfficeName" class="cart-address-line">
-                        {{ selectedDeliveryAddress.label === 'Office' ? 'Office name' : 'Apartment name' }}:
-                        {{ selectedDeliveryAddress.apartmentOfficeName }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.apartmentOfficeNo" class="cart-address-line">
-                        {{ selectedDeliveryAddress.label === 'Office' ? 'Office no' : 'Apartment no' }}:
-                        {{ selectedDeliveryAddress.apartmentOfficeNo }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.building" class="cart-address-line">
-                        Building / villa: {{ selectedDeliveryAddress.building }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.street" class="cart-address-line">
-                        Street: {{ selectedDeliveryAddress.street }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.area" class="cart-address-line">
-                        Area: {{ selectedDeliveryAddress.area }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.landmark" class="cart-address-line">
-                        Landmark: {{ selectedDeliveryAddress.landmark }}
-                      </p>
-                      <p v-if="selectedDeliveryAddress.emirate" class="cart-address-line">
-                        Emirate: {{ selectedDeliveryAddress.emirate }}
-                      </p>
-                    </div>
-                  </div>
-                </template>
-                <p v-else class="cart-address-empty">
-                  No saved delivery address found. Add one before checkout.
-                </p>
-              </section>
+          <div class="bim-cart-block is-divided">
+            <div class="bim-cart-block-head">
+              <p class="bim-cart-label">{{ isCustomerPickup ? 'Pickup Date' : 'Delivery Date' }}{{ requiresDeliverySlot ? ' & Time' : '' }}</p>
+              <span v-if="selectedDeliveryDate" class="bim-cart-estimate">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+                {{ selectedDeliveryDateLabel }}<template v-if="effectiveDeliverySlot">, {{ effectiveDeliverySlot }}</template>
+              </span>
+            </div>
 
-
+            <div class="bim-cart-dates" role="group" :aria-label="deliveryDatePrompt">
+              <button
+                v-for="option in quickDateOptions"
+                :key="option.value"
+                class="bim-cart-date"
+                :class="{ 'is-selected': selectedDeliveryDate === option.value }"
+                type="button"
+                :aria-pressed="selectedDeliveryDate === option.value"
+                @click="selectQuickDeliveryDate(option.value)"
+              >
+                <strong>{{ option.dayLabel }}</strong>
+                <span>{{ option.dateLabel }}</span>
+              </button>
               <div
-                v-if="isCustomerPickup && pickupLocations.length"
-                class="cart-pickup-location"
-                aria-label="Pickup location"
+                class="bim-cart-date is-other"
+                :class="{ 'is-selected': isOtherDeliveryDateSelected }"
+                role="button"
+                tabindex="0"
+                @click="openDeliveryDatePicker"
+                @keydown.enter.prevent="openDeliveryDatePicker"
+                @keydown.space.prevent="openDeliveryDatePicker"
               >
-                <div class="cart-pickup-location-header">
-                  <h3>Pickup Location</h3>
-                </div>
-                <div class="cart-pickup-location-list">
-                  <div
-                    v-for="location in pickupLocations"
-                    :key="`${location.supplierName}-${location.supplierAddress}`"
-                    class="cart-pickup-location-item"
-                  >
-                    <strong>{{ location.supplierName }}</strong>
-                    <p>{{ location.supplierAddress }}</p>
-                  </div>
-                </div>
+                <strong>{{ isOtherDeliveryDateSelected ? 'Other' : 'Other date' }}</strong>
+                <span>{{ isOtherDeliveryDateSelected ? quickDateLabel(selectedDeliveryDate) : 'Pick a date' }}</span>
+                <input
+                  id="cart-delivery-date"
+                  ref="deliveryDateInput"
+                  v-model="selectedDeliveryDate"
+                  class="bim-cart-date-input"
+                  type="date"
+                  :min="deliveryDateMin"
+                  :max="deliveryDateMax"
+                  :aria-label="deliveryDatePrompt"
+                  @click.stop
+                />
               </div>
+            </div>
 
-              <div class="cart-date-picker">
-                <label class="cart-date-label" for="cart-delivery-date">{{ orderScheduleLabel }}</label>
-                <div class="cart-date-input-shell" @click="openDeliveryDatePicker">
-                  <div class="cart-date-display">
-                    <span class="cart-date-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="5" width="18" height="16" rx="3" />
-                        <path d="M16 3v4M8 3v4M3 10h18" />
-                      </svg>
-                    </span>
-                    <div class="cart-date-copy">
-                      <span>{{ selectedDeliveryDateContext }}</span>
-                      <strong>{{ selectedDeliveryDateLabel || deliveryDatePrompt }}</strong>
-                    </div>
-                    <span class="cart-date-action" aria-hidden="true">{{ selectedDeliveryDate ? 'Change' : 'Choose' }}</span>
-                  </div>
-                  <input
-                    v-if="isDeliveryDatePickerVisible"
-                    id="cart-delivery-date"
-                    ref="deliveryDateInput"
-                    v-model="selectedDeliveryDate"
-                    class="cart-date-input"
-                    type="date"
-                    :min="deliveryDateMin"
-                    :max="deliveryDateMax"
-                    @click="openDeliveryDatePicker"
-                  />
-                </div>
+            <template v-if="requiresDeliverySlot">
+              <span class="bim-cart-sublabel">Available time slots</span>
+              <div class="bim-cart-slots" role="group" :aria-label="orderSlotTitle">
+                <button
+                  v-for="slot in deliverySlots"
+                  :key="slot"
+                  class="bim-cart-slot"
+                  :class="{ 'is-selected': selectedDeliverySlot === slot }"
+                  type="button"
+                  :aria-pressed="selectedDeliverySlot === slot"
+                  @click="selectDeliverySlot(slot)"
+                >
+                  <strong>{{ slot }}</strong>
+                  <span class="bim-cart-check" aria-hidden="true"></span>
+                </button>
               </div>
-
-              <template v-if="requiresDeliverySlot">
-                <div class="cart-delivery-heading cart-slot-heading">
-                  <span class="cart-delivery-step">1</span>
-                  <div>
-                    <h3>{{ orderSlotTitle }}</h3>
-                    <p>{{ orderSlotDescription }}</p>
-                  </div>
-                </div>
-
-                <div class="cart-slot-options" role="group" :aria-label="orderSlotTitle">
-                  <button
-                    v-for="slot in deliverySlots"
-                    :key="slot"
-                    class="cart-slot-option"
-                    :class="{ 'is-selected': selectedDeliverySlot === slot }"
-                    type="button"
-                    @click="selectDeliverySlot(slot)"
-                  >
-                    {{ slot }}
-                  </button>
-                </div>
-                <p v-if="!selectedDeliverySlot" class="cart-slot-prompt">
-                  Select a {{ isCustomerPickup ? 'pickup' : 'delivery' }} slot to continue.
-                </p>
-              </template>
-
-              <p
-                v-if="selectedDeliveryDate && effectiveDeliverySlot"
-                class="cart-delivery-selection"
-              >
-                {{ isCustomerPickup ? 'Pickup selected for' : 'Delivery selected for' }}
-                <strong>{{ selectedDeliveryDateLabel }}</strong>
-                between <strong>{{ effectiveDeliverySlot }}</strong>.
+              <p v-if="!selectedDeliverySlot" class="bim-cart-empty-note">
+                Select a {{ isCustomerPickup ? 'pickup' : 'delivery' }} slot to continue.
               </p>
-              <p
-                v-else-if="selectedDeliveryDate"
-                class="cart-delivery-selection"
-              >
-                {{ isCustomerPickup ? 'Pickup date selected for' : 'Delivery date selected for' }} <strong>{{ selectedDeliveryDateLabel }}</strong>.
-              </p>
-              <label v-if="requiresDeliverySlot" class="visually-hidden" for="cart-delivery-slot">
-                Choose Delivery Slot
-                <select id="cart-delivery-slot" v-model="selectedDeliverySlot" tabindex="-1">
-                  <option value="" disabled>Choose Delivery Slot</option>
-                  <option
-                    v-for="slot in deliverySlots"
-                    :key="`select-${slot}`"
-                    :value="slot"
-                  >
-                    {{ slot }}
-                  </option>
-                </select>
-              </label>
-          </section>
+            </template>
+          </div>
         </section>
 
-        <section v-if="isRfqCart" class="cart-panel">
-          <h2 class="cart-panel-title">Quotation details</h2>
-          <section class="cart-delivery-options" aria-label="Quotation schedule">
-              <div class="cart-date-picker">
-                <label class="cart-date-label" for="cart-rfq-required-date">Required Date</label>
-                <div class="cart-date-input-shell" @click="openRfqRequiredDatePicker">
-                  <div class="cart-date-display">
-                    <span class="cart-date-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="5" width="18" height="16" rx="3" />
-                        <path d="M16 3v4M8 3v4M3 10h18" />
-                      </svg>
-                    </span>
-                    <div class="cart-date-copy">
-                      <span>Required Date</span>
-                      <strong>{{ selectedRfqRequiredDateLabel || rfqRequiredDatePrompt }}</strong>
-                    </div>
-                    <span class="cart-date-action" aria-hidden="true">{{ selectedRfqRequiredDate ? 'Change' : 'Choose' }}</span>
-                  </div>
-                  <input
-                    v-if="isRfqRequiredDatePickerVisible"
-                    id="cart-rfq-required-date"
-                    ref="rfqRequiredDateInput"
-                    v-model="selectedRfqRequiredDate"
-                    class="cart-date-input"
-                    type="date"
-                    :min="getTodayDateValue()"
-                    @click="openRfqRequiredDatePicker"
-                  />
-                </div>
-                <p v-if="selectedRfqRequiredDate" class="cart-delivery-selection">
-                  Required date selected for <strong>{{ selectedRfqRequiredDateLabel }}</strong>.
-                </p>
-              </div>
-          </section>
+        <section v-if="isRfqCart" class="bim-cart-card bim-cart-section">
+          <h2 class="bim-cart-heading">Quotation Details</h2>
+          <div class="bim-cart-block">
+            <p class="bim-cart-label">Required Date</p>
+            <div
+              class="bim-cart-date is-other is-wide"
+              :class="{ 'is-selected': selectedRfqRequiredDate }"
+              role="button"
+              tabindex="0"
+              @click="openRfqRequiredDatePicker"
+              @keydown.enter.prevent="openRfqRequiredDatePicker"
+              @keydown.space.prevent="openRfqRequiredDatePicker"
+            >
+              <strong>{{ selectedRfqRequiredDateLabel || rfqRequiredDatePrompt }}</strong>
+              <span>{{ selectedRfqRequiredDate ? 'Change' : 'Choose' }}</span>
+              <input
+                id="cart-rfq-required-date"
+                ref="rfqRequiredDateInput"
+                v-model="selectedRfqRequiredDate"
+                class="bim-cart-date-input"
+                type="date"
+                :min="getTodayDateValue()"
+                aria-label="Required date"
+                @click.stop
+              />
+            </div>
+          </div>
         </section>
+
+        <ItemSuggestions :item-codes="cartSuggestionItemCodes" />
       </div>
 
-      <aside class="cart-summary-panel" aria-label="Order summary">
-        <div class="cart-summary-card">
-          <h2 class="cart-panel-title">{{ isRfqCart ? 'Quotation summary' : 'Bill summary' }}</h2>
+      <aside class="bim-cart-aside" aria-label="Order summary">
+        <section class="bim-cart-card bim-cart-summary">
+          <h2 class="bim-cart-heading">{{ isRfqCart ? 'Quotation Summary' : 'Order Summary' }}</h2>
 
+          <div class="bim-cart-rows">
+            <div class="bim-cart-row">
+              <span>Subtotal</span>
+              <strong>{{ formatCurrency(itemsTotal) }}</strong>
+            </div>
+            <div v-if="itemSavings" class="bim-cart-row is-saving">
+              <span>Product savings</span>
+              <strong>-{{ formatCurrency(itemSavings) }}</strong>
+            </div>
+            <div v-if="!isRfqCart" class="bim-cart-row">
+              <span>Delivery charge</span>
+              <strong>{{ isDeliveryDistanceLoading ? 'Calculating...' : (deliveryFee ? formatCurrency(deliveryFee) : 'FREE') }}</strong>
+            </div>
+          </div>
 
-          <div class="cart-summary-row">
-            <span>Items total</span>
-            <strong>{{ formatCurrency(itemsTotal) }}</strong>
-          </div>
-          <div v-if="itemSavings" class="cart-summary-row cart-summary-saving">
-            <span>You saved</span>
-            <strong>{{ formatCurrency(itemSavings) }}</strong>
-          </div>
-          <div v-if="!isRfqCart" class="cart-summary-row">
-            <span>Delivery charge</span>
-            <strong>{{ isDeliveryDistanceLoading ? 'Calculating...' : (deliveryFee ? formatCurrency(deliveryFee) : 'FREE') }}</strong>
-          </div>
-          <div class="cart-summary-total">
-            <span>{{ isRfqCart ? 'Estimated total' : 'Grand total' }}</span>
+          <div class="bim-cart-grand">
+            <span>{{ isRfqCart ? 'Estimated Total' : 'Grand Total' }}</span>
             <strong>{{ formatCurrency(isRfqCart ? itemsTotal : payableTotal) }}</strong>
           </div>
 
-          <div v-if="checkoutError" ref="checkoutMessageRef" class="cart-checkout-message">
-            <p class="form-message error-message">
-              {{ checkoutError }}
-            </p>
+          <div v-if="checkoutError" ref="checkoutMessageRef" class="bim-cart-alert">
+            <p>{{ checkoutError }}</p>
             <button
               v-if="isAddressRequired"
-              class="cart-add-address-button"
+              class="bim-cart-ghost-button"
               type="button"
               @click="goToAddAddress"
             >
               Add Address
             </button>
           </div>
-          <p v-if="rfqSuccessMessage" class="form-message success-message">
-            {{ rfqSuccessMessage }}
-          </p>
-          <p v-if="rfqErrorMessage" class="form-message error-message">
-            {{ rfqErrorMessage }}
-          </p>
-          <div v-if="isRfqCart" class="cart-payment-actions is-rfq-cart">
-            <label class="field-label" for="cart-rfq-email">Email</label>
+          <p v-if="rfqSuccessMessage" class="bim-cart-alert is-success">{{ rfqSuccessMessage }}</p>
+          <p v-if="rfqErrorMessage" class="bim-cart-alert">{{ rfqErrorMessage }}</p>
+
+          <div v-if="isRfqCart" class="bim-cart-actions is-rfq">
+            <label class="bim-cart-label" for="cart-rfq-email">Email</label>
             <input
               id="cart-rfq-email"
               v-model="rfqEmail"
-              class="form-input"
+              class="bim-cart-input"
               type="email"
               autocomplete="email"
               placeholder="name@example.com"
               required
             />
             <button
-              class="cart-login-button"
+              class="bim-cart-primary"
               type="button"
               :disabled="isSubmittingRfq || !isAuthReady"
               @click="submitCartRequestForQuotation"
             >
-              {{ canCheckout ? (isSubmittingRfq ? 'SUBMITTING...' : 'REQUEST FOR QUOTATION') : checkoutButtonLabel }}
-              <span aria-hidden="true">›</span>
+              {{ canCheckout ? (isSubmittingRfq ? 'Submitting...' : 'Request for Quotation') : checkoutButtonLabel }}
             </button>
           </div>
-          <div v-else class="cart-payment-actions" :class="{ 'is-single': !canCheckout }">
-            <div class="cart-pay-total">
-              <span>Grand total</span>
+          <div v-else class="bim-cart-actions" :class="{ 'is-single': !canCheckout }">
+            <div class="bim-cart-mobile-total">
+              <span>Grand Total</span>
               <strong>{{ formatCurrency(payableTotal) }}</strong>
             </div>
             <button
-              v-if="canCheckout"
-              class="cart-secondary-button"
-              type="button"
-              :disabled="isPlacingCodOrder || !isAuthReady"
-              @click="placeCashOnDeliveryOrder"
-            >
-              {{ isPlacingCodOrder ? 'Placing order...' : 'Cash on delivery' }}
-            </button>
-            <button
-              class="cart-login-button"
+              class="bim-cart-primary"
               type="button"
               :disabled="isStartingCheckout || !isAuthReady"
               @click="startStripeCheckout"
             >
-              {{ canCheckout ? (isStartingCheckout ? 'Paying...' : 'Pay now') : checkoutButtonLabel }}
-              <span aria-hidden="true">›</span>
+              <svg v-if="canCheckout" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg>
+              {{ canCheckout ? (isStartingCheckout ? 'Paying...' : 'Pay Now') : checkoutButtonLabel }}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+            </button>
+            <button
+              v-if="canCheckout"
+              class="bim-cart-secondary"
+              type="button"
+              :disabled="isPlacingCodOrder || !isAuthReady"
+              @click="placeCashOnDeliveryOrder"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 9.5v5M18 9.5v5" /></svg>
+              {{ isPlacingCodOrder ? 'Placing order...' : 'Cash on Delivery' }}
             </button>
           </div>
-        </div>
 
-        <section class="cart-policy-card">
-          <h2>Cancellation Policy</h2>
+          <p class="bim-cart-trust">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /><path d="M8.5 12l2.5 2.5 4.5-4.5" /></svg>
+            Secure checkout · Your order is in safe hands.
+          </p>
+        </section>
+
+        <section class="bim-cart-card bim-cart-policy" aria-label="Cancellation policy">
+          <h3>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.3-7.5 9.5-4.3-1.2-7.5-5-7.5-9.5V6z" /></svg>
+            Delivery &amp; Cancellation Policy
+          </h3>
           <p>
             Orders cannot be cancelled once packed for delivery. In case of unexpected
             delays, a refund will be provided, if applicable.
@@ -1376,54 +1410,28 @@ watch(
       </aside>
     </div>
 
-    <div v-else class="cart-page-empty">
-      <div class="empty-cart-visual" aria-hidden="true">
-        <svg
-          class="empty-cart-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.75"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <circle cx="8" cy="21" r="1" />
-          <circle cx="19" cy="21" r="1" />
-          <path d="M2 2h3l3 13h10l3-8H7" />
-        </svg>
-        <span class="empty-cart-dot is-green"></span>
-        <span class="empty-cart-dot is-blue"></span>
-        <span class="empty-cart-dot is-yellow"></span>
-      </div>
-
-      <div class="empty-cart-copy">
-        <p class="empty-cart-kicker">Your cart is waiting</p>
-        <h2>Add fresh picks to get started</h2>
-        <p>
-          Browse nearby market items, add what you need, and come back here
-          for a quick checkout.
-        </p>
-      </div>
-
-      <div class="empty-cart-suggestions" aria-label="Shopping suggestions">
-        <span>Fresh vegetables</span>
-        <span>Dairy essentials</span>
-        <span>Meat and fish</span>
-      </div>
-
-      <div class="empty-cart-actions" :class="{ 'is-single': currentUser }">
-        <button class="primary-dark-button" type="button" @click="$emit('continueShopping')">
-          Start shopping
+    <section v-else class="bim-cart-card bim-cart-empty">
+      <span class="bim-cart-empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8zM9 8V6.5a3 3 0 0 1 6 0V8" /></svg>
+      </span>
+      <h2>Your cart is empty</h2>
+      <p>
+        Looks like you haven't added anything yet. Browse nearby market items,
+        add what you need, and come back here for a quick checkout.
+      </p>
+      <div class="bim-cart-empty-actions">
+        <button class="bim-cart-primary" type="button" @click="$emit('continueShopping')">
+          Start Shopping
         </button>
         <button
           v-if="!currentUser"
-          class="empty-cart-secondary"
+          class="bim-cart-secondary"
           type="button"
           @click="$emit('login')"
         >
           Sign in
         </button>
       </div>
-    </div>
+    </section>
   </section>
 </template>

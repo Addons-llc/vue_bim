@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { googleLogin, logout, reloadToLogin, requestLinkPhoneOtp, requestPhoneOtp } from '../api/authApi'
 import { prepareGoogleSignIn, requestGoogleAccessToken } from '../api/googleIdentity'
 import { setCurrentUser } from '../data/authStore'
+import AuthBrandPanel from '../components/auth/AuthBrandPanel.vue'
 
 const phoneNumber = ref('')
 const errorMessage = ref('')
@@ -148,6 +149,9 @@ function skipSignIn() {
 <template>
   <main class="auth-page signin-page">
     <section class="signin-shell">
+      <AuthBrandPanel />
+
+      <div class="signin-main">
       <header class="signin-hero">
         <a class="signin-brand" :href="appBase" aria-label="Buy In Minutes home">
           <img class="signin-logo" :src="`${appBase}bim.jpeg`" alt="" />
@@ -255,6 +259,13 @@ function skipSignIn() {
           <button class="signin-skip" type="button" @click="skipSignIn">
             Skip now
           </button>
+
+          <p class="signin-terms">
+            By continuing, you agree to our
+            <RouterLink :to="{ name: 'terms-and-conditions' }">Terms of Service</RouterLink>
+            &amp;
+            <RouterLink :to="{ name: 'privacy-policy' }">Privacy Policy</RouterLink>.
+          </p>
         </template>
 
         <p class="signin-note">
@@ -273,6 +284,13 @@ function skipSignIn() {
           Your number is only used to verify your account.
         </p>
       </section>
+
+        <footer class="signin-legal">
+          © {{ new Date().getFullYear() }} Buy In Minutes ·
+          <RouterLink :to="{ name: 'terms-and-conditions' }">Terms</RouterLink> ·
+          <RouterLink :to="{ name: 'privacy-policy' }">Privacy Policy</RouterLink>
+        </footer>
+      </div>
     </section>
   </main>
 </template>

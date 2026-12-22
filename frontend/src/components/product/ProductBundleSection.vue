@@ -17,7 +17,7 @@ const props = defineProps({
   },
   subtitle: {
     type: String,
-    default: 'Fresh picks bundled for the week, at a better price',
+    default: '',
   },
   sectionId: {
     type: String,

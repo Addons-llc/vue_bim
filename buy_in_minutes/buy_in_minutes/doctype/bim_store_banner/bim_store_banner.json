@@ -1,0 +1,110 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-22 11:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "label",
+  "headline",
+  "supporting_text",
+  "button_label",
+  "link",
+  "column_break_images",
+  "desktop_image",
+  "mobile_image",
+  "start_date",
+  "end_date"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Small Label",
+   "length": 40,
+   "description": "Short text above the headline, e.g. New season."
+  },
+  {
+   "fieldname": "headline",
+   "fieldtype": "Data",
+   "label": "Headline",
+   "reqd": 1,
+   "length": 80,
+   "in_list_view": 1,
+   "columns": 4,
+   "description": "Up to 8 words. Shown as real text over the image."
+  },
+  {
+   "fieldname": "supporting_text",
+   "fieldtype": "Small Text",
+   "label": "Supporting Line"
+  },
+  {
+   "fieldname": "button_label",
+   "fieldtype": "Data",
+   "label": "Button Label",
+   "length": 30,
+   "description": "Defaults to Shop now."
+  },
+  {
+   "fieldname": "link",
+   "fieldtype": "Data",
+   "label": "Button Link",
+   "description": "A path inside the store such as /suppliers/My Store?category=Bakery, or a full https:// link. Empty: scrolls to the store's products."
+  },
+  {
+   "fieldname": "column_break_images",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "desktop_image",
+   "fieldtype": "Attach Image",
+   "label": "Desktop Image",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 3,
+   "description": "Wide image, about 1600 x 600. Keep the left side calm: the text sits there."
+  },
+  {
+   "fieldname": "mobile_image",
+   "fieldtype": "Attach Image",
+   "label": "Mobile Image",
+   "description": "Optional, about 800 x 700. Falls back to the desktop image."
+  },
+  {
+   "fieldname": "start_date",
+   "fieldtype": "Date",
+   "label": "Show From"
+  },
+  {
+   "fieldname": "end_date",
+   "fieldtype": "Date",
+   "label": "Show Until",
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-22 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Buy In Minutes",
+ "name": "BIM Store Banner",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

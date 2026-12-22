@@ -173,7 +173,9 @@ export async function apiRequest(path, options = {}) {
       getFrappeErrorMessage(data) ||
       response.statusText ||
       `API request failed (${response.status})`
-    throw new Error(message)
+    const error = new Error(message)
+    error.status = response.status
+    throw error
   }
 
   return data

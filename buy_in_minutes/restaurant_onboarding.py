@@ -1,6 +1,7 @@
 """Invite restaurants (Leads) on WhatsApp to join Buy In Minutes, and onboard them in the chat.
 
-1. Send Invitation (Lead list or form) sends the approved invitation template with Yes / No buttons.
+1. Send Invitation (Lead list or form) sends the approved invitation template: the Invitation Image
+   introducing Buy In Minutes, the Invitation Message and Yes / No buttons, as one message.
    Or the restaurant writes first: the join link (wa.me with the Join Keyword typed in) starts the
    onboarding without any invitation, so no Marketing template is paid for.
 2. Twilio posts every reply on the WhatsApp number to whatsapp_webhook. Replies from a restaurant being
@@ -49,6 +50,7 @@ SEND_NOW_LIMIT = 5
 # WhatsApp's limit on quick reply button titles
 BUTTON_TITLE_LIMIT = 20
 LOGO_SIZE_LIMIT = 5 * 1024 * 1024
+INVITATION_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 LOGO_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 WEBHOOK_METHOD = "buy_in_minutes.restaurant_onboarding.whatsapp_webhook"
@@ -658,11 +660,8 @@ def ask_for_items(doc, settings, invalid: bool = False) -> str:
 def send_item_form(doc, settings) -> bool:
 	"""Send the WhatsApp form with a tick box per item and Submit; False when it failed."""
 	options = get_item_options(doc, settings)
-	names = get_item_names(list(options.values()))
-	choices = [
-		{"id": f"{ITEM_OPTION_PREFIX}{number}", "title": (names.get(item) or item)[:ITEM_TITLE_LIMIT]}
-		for number, item in options.items()
-	]
+	labels = get_item_labels(list(options.values()))
+	choices = [{"id": f"{ITEM_OPTION_PREFIX}{number}", "title": labels[item]} for number, item in options.items()]
 	twilio = get_twilio()
 	try:
 		response = get_twilio_client(twilio).messages.create(
@@ -687,8 +686,8 @@ def send_item_form(doc, settings) -> bool:
 def item_list_message(doc, settings) -> str:
 	"""The Items Message with a numbered list to answer in the chat, used when the form can't be sent."""
 	options = get_item_options(doc, settings)
-	names = get_item_names(list(options.values()))
-	listing = "\n".join(f"{number}. {names.get(item) or item}" for number, item in options.items())
+	labels = get_item_labels(list(options.values()))
+	listing = "\n".join(f"{number}. {labels[item]}" for number, item in options.items())
 	hint = _("Reply with the numbers of the items, for example *1, 3*, or *all*.")
 	return "\n\n".join(part for part in ((settings.items_message or "").strip(), listing, hint) if part)
 
@@ -699,6 +698,49 @@ def get_submitted_items(doc, submission: str) -> list[str]:
 	# The ids are unique, so they are found in the submission whatever its JSON shape
 	numbers = set(ITEM_OPTION_PATTERN.findall(submission or ""))
 	return [item for number, item in options.items() if number in numbers]
+
+
+def get_item_labels(items: list[str]) -> dict[str, str]:
+	"""Each Item's name with its selling price, e.g. "Samoosa - AED 1.50", within WhatsApp's option length."""
+	names = get_item_names(items)
+	prices = get_item_prices(items)
+	labels = {}
+	for item in items:
+		name = names.get(item) or item
+		price = prices.get(item)
+		if not price:
+			labels[item] = name[:ITEM_TITLE_LIMIT]
+			continue
+		suffix = f" - {price}"
+		# The name is shortened, never the price
+		room = ITEM_TITLE_LIMIT - len(suffix)
+		labels[item] = (name if len(name) <= room else name[: room - 1].rstrip() + "…") + suffix
+	return labels
+
+
+def get_item_prices(items: list[str]) -> dict[str, str]:
+	"""Each Item's current rate in the default selling price list (Selling Settings), formatted with its currency."""
+	price_list = frappe.db.get_single_value("Selling Settings", "selling_price_list")
+	if not price_list or not items:
+		return {}
+	today = frappe.utils.nowdate()
+	rows = frappe.get_all(
+		"Item Price",
+		filters={"price_list": price_list, "item_code": ("in", items), "customer": ("is", "not set")},
+		or_filters=[["valid_upto", "is", "not set"], ["valid_upto", ">=", today]],
+		fields=["item_code", "price_list_rate", "currency", "valid_from"],
+		# The latest price that has started wins
+		order_by="valid_from desc, modified desc",
+	)
+	prices = {}
+	for row in rows:
+		if row.item_code in prices or (row.valid_from and str(row.valid_from) > today):
+			continue
+		rate = row.price_list_rate or 0
+		# The currency code, not its symbol: د.إ next to an English name reads in the wrong order
+		amount = frappe.utils.fmt_money(rate, precision=0 if rate == int(rate) else 2)
+		prices[row.item_code] = f"{row.currency} {amount}" if row.currency else amount
+	return prices
 
 
 def get_item_names(items: list[str]) -> dict[str, str]:
@@ -891,6 +933,29 @@ def create_invitation_template():
 
 	placeholders = get_placeholders(message)
 	body = PLACEHOLDER_PATTERN.sub(lambda match: f"{{{{{placeholders.index(match.group(1)) + 1}}}}}", message)
+	image_url = get_invitation_image_url(settings)
+	if image_url:
+		# The image is the message's header, above the text and the buttons
+		types = {
+			"twilio/card": {
+				"title": body,
+				"media": [image_url],
+				"actions": [
+					{"type": "QUICK_REPLY", "title": buttons[0], "id": CONFIRM_PAYLOAD},
+					{"type": "QUICK_REPLY", "title": buttons[1], "id": DECLINE_PAYLOAD},
+				],
+			}
+		}
+	else:
+		types = {
+			"twilio/quick-reply": {
+				"body": body,
+				"actions": [
+					{"title": buttons[0], "id": CONFIRM_PAYLOAD},
+					{"title": buttons[1], "id": DECLINE_PAYLOAD},
+				],
+			}
+		}
 	name = f"bim_restaurant_invite_{frappe.generate_hash(length=6)}"
 	content = twilio_request(
 		twilio,
@@ -900,15 +965,7 @@ def create_invitation_template():
 			"friendly_name": name,
 			"language": "en",
 			"variables": get_template_variables(message, SAMPLE_CONTEXT),
-			"types": {
-				"twilio/quick-reply": {
-					"body": body,
-					"actions": [
-						{"title": buttons[0], "id": CONFIRM_PAYLOAD},
-						{"title": buttons[1], "id": DECLINE_PAYLOAD},
-					],
-				}
-			},
+			"types": types,
 		},
 	)
 	# A first message to a business that has not asked for it is Marketing for WhatsApp
@@ -919,7 +976,36 @@ def create_invitation_template():
 		{"name": name, "category": "MARKETING"},
 	)
 	frappe.db.set_single_value(SETTINGS, "invitation_content_sid", content["sid"])
-	return {"sid": content["sid"], "body": body}
+	return {"sid": content["sid"], "body": body, "image_url": image_url}
+
+
+def get_invitation_image_url(settings) -> str:
+	"""Public https address of the Invitation Image, which WhatsApp downloads for review and Twilio for every send."""
+	image = (settings.invitation_image or "").strip()
+	if not image:
+		return ""
+	if image.startswith("/private/"):
+		frappe.throw(_("The Invitation Image must be a public file, so WhatsApp can download it."))
+	if not image.lower().endswith(INVITATION_IMAGE_EXTENSIONS):
+		frappe.throw(_("The Invitation Image must be a JPEG or PNG; WhatsApp does not accept other images in a template."))
+	if image.startswith("https://"):
+		return image
+	site_url = get_public_site_url(settings)
+	if not site_url:
+		frappe.throw(
+			_("WhatsApp can't download the Invitation Image from this site. Use Connect Restaurant Replies with the site's public https:// address first.")
+		)
+	return f"{site_url}/{image.lstrip('/')}"
+
+
+def get_public_site_url(settings) -> str:
+	"""The https address Twilio already reaches this site on (Connect Restaurant Replies), else the site's own; "" if not public."""
+	webhook = urlparse(settings.webhook_url or "")
+	site_url = f"https://{webhook.netloc}" if webhook.scheme == "https" and webhook.netloc else frappe.utils.get_url()
+	host = urlparse(site_url).hostname or ""
+	if not site_url.startswith("https://") or host == "localhost" or host.endswith((".localhost", ".local")):
+		return ""
+	return site_url.rstrip("/")
 
 
 @frappe.whitelist(methods=["POST"])

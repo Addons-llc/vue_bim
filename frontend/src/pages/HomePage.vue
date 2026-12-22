@@ -32,10 +32,13 @@ const props = defineProps({
 })
 
 const HOME_RAIL_SIZE = 12
+// Cards shown per home grid section (two rows of four on desktop); "View All" opens the rest.
+const HOME_GRID_SIZE = 8
 const router = useRouter()
 const searchText = computed(() => props.searchText)
 const initialCategory = computed(() => props.category)
 const activeHeroSlide = ref(0)
+const isHeroPaused = ref(false)
 const productBundles = ref([])
 // Product rails below "BIM Mart Essentials", each fed by an item group and
 // everything beneath it. A rail hides itself while its group has no published items.
@@ -113,19 +116,22 @@ const homeShortcuts = [
   {
     key: 'brands',
     image: shortcutBrandsBg,
-    label: 'Brands',
+    label: 'Explore Brands',
+    subtitle: 'Discover popular brands',
     to: brandsTabRoute,
   },
   {
     key: 'stores',
     image: shortcutStoresBg,
-    label: 'Stores',
+    label: 'Discover Stores',
+    subtitle: 'Explore local sellers',
     to: storesTabRoute,
   },
   {
     key: 'categories',
     image: shortcutCategoriesBg,
-    label: 'Categories',
+    label: 'Browse Categories',
+    subtitle: 'Shop by category',
     to: categoriesTabRoute,
   },
 ]
@@ -266,6 +272,17 @@ async function loadItemGroupRail(rail, attempt = 0) {
 
 function selectHeroSlide(index) {
   activeHeroSlide.value = index
+  // Restart the timer so a manual pick stays on screen for a full interval.
+  syncHeroAutoplay()
+}
+
+function moveHeroSlide(direction) {
+  selectHeroSlide((activeHeroSlide.value + direction + heroSlides.length) % heroSlides.length)
+}
+
+function toggleHeroAutoplay() {
+  isHeroPaused.value = !isHeroPaused.value
+  syncHeroAutoplay()
 }
 
 function useHeroImageFallback(event) {
@@ -296,6 +313,13 @@ function startHeroAutoplay() {
 }
 
 function syncHeroAutoplay() {
+  const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+  if (isHeroPaused.value || prefersReducedMotion) {
+    stopHeroAutoplay()
+    return
+  }
+
   startHeroAutoplay()
 }
 
@@ -314,6 +338,15 @@ onUnmounted(() => {
 <template>
   <h1 class="visually-hidden">Buy In Minutes: groceries and essentials delivered in minutes</h1>
   <nav v-if="categoryPills.length" class="home-category-pills" aria-label="Categories">
+    <RouterLink class="home-category-pill is-all" :class="{ 'is-active': !activeCategory }" :to="categoriesTabRoute">
+      <svg class="home-category-pill-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="4" width="6" height="6" rx="1.5" />
+        <rect x="14" y="4" width="6" height="6" rx="1.5" />
+        <rect x="4" y="14" width="6" height="6" rx="1.5" />
+        <rect x="14" y="14" width="6" height="6" rx="1.5" />
+      </svg>
+      <span>All Categories</span>
+    </RouterLink>
     <button
       v-for="category in categoryPills"
       :key="category.id || category.name"
@@ -357,18 +390,36 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="heroSlides.length > 1" class="hero-slide-dots" aria-label="Banner slides">
-      <button
-        v-for="(slide, index) in heroSlides"
-        :key="slide.title"
-        class="hero-slide-dot"
-        :class="{ 'is-active': activeHeroSlide === index }"
-        type="button"
-        :aria-label="`Show banner ${index + 1}`"
-        :aria-current="activeHeroSlide === index ? 'true' : undefined"
-        @click="selectHeroSlide(index)"
-      />
-    </div>
+    <template v-if="heroSlides.length > 1">
+      <button class="hero-arrow is-prev" type="button" aria-label="Previous banner" @click="moveHeroSlide(-1)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+      </button>
+      <button class="hero-arrow is-next" type="button" aria-label="Next banner" @click="moveHeroSlide(1)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+      </button>
+
+      <div class="hero-slide-dots" aria-label="Banner slides">
+        <button
+          v-for="(slide, index) in heroSlides"
+          :key="slide.title"
+          class="hero-slide-dot"
+          :class="{ 'is-active': activeHeroSlide === index }"
+          type="button"
+          :aria-label="`Show banner ${index + 1}`"
+          :aria-current="activeHeroSlide === index ? 'true' : undefined"
+          @click="selectHeroSlide(index)"
+        />
+        <button
+          class="hero-autoplay-toggle"
+          type="button"
+          :aria-label="isHeroPaused ? 'Play banner slideshow' : 'Pause banner slideshow'"
+          @click="toggleHeroAutoplay"
+        >
+          <svg v-if="isHeroPaused" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z" /></svg>
+        </button>
+      </div>
+    </template>
   </section>
 
   <nav class="home-shortcuts" aria-label="Browse">
@@ -382,13 +433,14 @@ onUnmounted(() => {
       <img class="home-shortcut-art" :src="shortcut.image" alt="" aria-hidden="true" decoding="async" />
       <span class="home-shortcut-text">
         <strong>{{ shortcut.label }}</strong>
+        <small>{{ shortcut.subtitle }}</small>
       </span>
     </RouterLink>
   </nav>
 
   <ProductBundleSection
     :title="ESSENTIALS_TITLE"
-    subtitle=""
+    view-all-label="View All"
     fit-to-row
     :view-all-to="essentialsExploreRoute"
     v-if="publishedBundles.length || essentialsExtraProducts.length"
@@ -415,20 +467,21 @@ onUnmounted(() => {
     :aria-labelledby="`home-${rail.id}-title`"
   >
     <div class="product-category-heading">
-      <h2 :id="`home-${rail.id}-title`">{{ rail.title }}</h2>
-      <RouterLink class="section-link home-explore-link" :to="rail.viewAllTo">See all</RouterLink>
+      <div class="home-section-heading-text">
+        <h2 :id="`home-${rail.id}-title`">{{ rail.title }}</h2>
+        <p v-if="rail.subtitle">{{ rail.subtitle }}</p>
+      </div>
+      <RouterLink class="section-link home-explore-link" :to="rail.viewAllTo">View All</RouterLink>
     </div>
 
-    <div class="product-rail-wrap">
-      <div class="product-rail">
-        <ProductCard
-          v-for="product in rail.products"
-          :key="product.id"
-          :product="product"
-          compact
-          @select="openProductDetails(product)"
-        />
-      </div>
+    <div class="home-product-grid">
+      <ProductCard
+        v-for="product in rail.products.slice(0, HOME_GRID_SIZE)"
+        :key="product.id"
+        :product="product"
+        compact
+        @select="openProductDetails(product)"
+      />
     </div>
   </section>
 

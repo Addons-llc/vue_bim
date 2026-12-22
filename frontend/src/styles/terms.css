@@ -1,6 +1,6 @@
 /* Terms & Conditions page (pages/TermsPage.vue). */
 .terms-page {
-  width: min(820px, calc(100% - 32px));
+  width: 100%;
   margin: 0 auto;
   padding: 32px 0 56px;
   color: #1f2937;
@@ -30,6 +30,11 @@
   color: var(--text-strong);
   font-size: 18px;
   line-height: 1.35;
+}
+
+.terms-page p,
+.terms-page ul {
+  max-width: 80ch;
 }
 
 .terms-page p {

@@ -12,6 +12,7 @@
   "invitation_section",
   "invitation_content_sid",
   "invitation_message",
+  "invitation_image",
   "confirm_button_text",
   "decline_button_text",
   "join_section",
@@ -83,11 +84,18 @@
    "label": "Invitation Content SID"
   },
   {
-   "default": "Hi {{ lead_name }},\n\nWould you like to list your restaurant on Buy In Minutes? Please confirm below.",
+   "default": "Hi {{ lead_name }},\n\nBuy In Minutes is an online platform where customers order fresh groceries, everyday essentials and prepared food from trusted stores near them, delivered in minutes.\n\nWhen you list your restaurant, customers nearby can find you and order from your menu on our website and app.\n\nWould you like to list your restaurant on Buy In Minutes? Please confirm below.",
    "fieldname": "invitation_message",
    "fieldtype": "Text",
    "label": "Invitation Message",
    "description": "The first message, sent as a WhatsApp template with the two buttons below. Placeholders: {{ lead_name }}, {{ first_name }}, {{ company_name }}. WhatsApp rejects a template that starts or ends with a placeholder. Changing it needs a new template."
+  },
+  {
+   "default": "/assets/buy_in_minutes/images/restaurant-invitation.png",
+   "description": "Shown above the Invitation Message, in the same WhatsApp message, to introduce Buy In Minutes. JPEG or PNG, up to 5 MB, attached as a public file. Twilio fetches it from the site's public address (the Webhook URL's address), so connect Restaurant Replies first. Changing it, or the public address, needs a new template. Leave empty to send the message without an image.",
+   "fieldname": "invitation_image",
+   "fieldtype": "Attach Image",
+   "label": "Invitation Image"
   },
   {
    "default": "Add Restaurant",
@@ -329,7 +337,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-19 14:00:00.000000",
+ "modified": "2026-11-25 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Buy In Minutes",
  "name": "BIM Restaurant Onboarding Settings",

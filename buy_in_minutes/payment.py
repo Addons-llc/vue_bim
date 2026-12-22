@@ -190,7 +190,10 @@ def _stripe_request(path, params):
 			return json.loads(response.read().decode())
 	except HTTPError as exc:
 		error_body = exc.read().decode()
-		frappe.log_error(title="Stripe Checkout Request Failed", message=frappe.get_traceback())
+		frappe.log_error(
+			title="Stripe Checkout Request Failed",
+			message=f"{frappe.get_traceback()}\n\nStripe response ({path}):\n{error_body}",
+		)
 		try:
 			error_data = json.loads(error_body)
 			error_message = error_data.get("error", {}).get("message")
@@ -2100,21 +2103,26 @@ def _validate_pending_order(
 			frappe.throw(_("The linked Sales Order is no longer editable."))
 
 
+def build_pending_order_payload(sales_order_checkout_items, order_fields):
+	"""Everything needed to create the Sales Order once payment succeeds."""
+	return {
+		"items": [
+			{
+				key: item.get(key)
+				for key in ("item_code", "item_name", "quantity", "rate", "supplier", "size")
+			}
+			for item in sales_order_checkout_items
+		],
+		**order_fields,
+	}
+
+
 def _build_pending_order_metadata(sales_order_checkout_items, order_fields):
 	"""Carry everything needed to create the Sales Order in Stripe's metadata,
 	so an abandoned checkout leaves no draft order behind. The JSON is split
 	across numbered keys because Stripe caps each value at 500 characters."""
 	payload = json.dumps(
-		{
-			"items": [
-				{
-					key: item.get(key)
-					for key in ("item_code", "item_name", "quantity", "rate", "supplier", "size")
-				}
-				for item in sales_order_checkout_items
-			],
-			**order_fields,
-		},
+		build_pending_order_payload(sales_order_checkout_items, order_fields),
 		separators=(",", ":"),
 		default=str,
 	)
@@ -2142,25 +2150,37 @@ def _read_pending_order_metadata(metadata):
 
 
 def _create_paid_sales_order(stripe_reference, metadata):
-	"""Create and submit the Sales Order for a paid Stripe checkout.
+	"""Create and submit the Sales Order for a paid Stripe checkout."""
+	return create_paid_sales_order_from_pending(
+		stripe_reference,
+		metadata.get("user"),
+		lambda: _read_pending_order_metadata(metadata),
+	)
 
-	Both the success redirect and the webhook call this, so a lock plus the
-	po_no lookup keep it to one order per payment."""
-	checkout_user = _normalize_user_name(metadata.get("user"))
+
+def create_paid_sales_order_from_pending(payment_reference, checkout_user, get_pending_order):
+	"""Create and submit the Sales Order for a paid online checkout (any gateway).
+
+	`get_pending_order` returns the order fields captured before payment. It is
+	only called when no order exists yet for `payment_reference`.
+
+	Both the success redirect and the gateway callback call this, so a lock plus
+	the po_no lookup keep it to one order per payment."""
+	checkout_user = _normalize_user_name(checkout_user)
 	if checkout_user == "Guest" or not frappe.db.exists("User", checkout_user):
 		frappe.throw(_("Checkout user was not found."))
 
-	lock_key = frappe.cache.make_key(f"buy_in_minutes:paid_sales_order:{stripe_reference}")
+	lock_key = frappe.cache.make_key(f"buy_in_minutes:paid_sales_order:{payment_reference}")
 	with frappe.cache.lock(lock_key, timeout=120, blocking_timeout=60):
 		existing_sales_order = frappe.db.get_value(
 			"Sales Order",
-			{"po_no": stripe_reference, "docstatus": 1},
+			{"po_no": payment_reference, "docstatus": 1},
 			"name",
 		)
 		if existing_sales_order:
 			return frappe.get_doc("Sales Order", existing_sales_order)
 
-		pending_order = _read_pending_order_metadata(metadata)
+		pending_order = get_pending_order()
 
 		# Reuse the web cart's draft only while it is still this buyer's draft.
 		sales_order_name = pending_order.get("sales_order_name")
@@ -2184,7 +2204,7 @@ def _create_paid_sales_order(stripe_reference, metadata):
 				customer_pickup=pending_order.get("customer_pickup"),
 				use_delivery_charge_tax_template=True,
 				checkout_user=checkout_user,
-				po_no=stripe_reference,
+				po_no=payment_reference,
 			)
 			# Submits and commits, so the order is visible before the lock is released.
 			return _submit_sales_order(sales_order.name)

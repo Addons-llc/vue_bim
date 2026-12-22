@@ -2,13 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { getSalesOrder } from '../api/orderApi'
-import { finalizeStripeCheckout } from '../api/paymentApi'
+import { finalizeBotimCheckout, finalizeStripeCheckout } from '../api/paymentApi'
 import { setCurrentUser } from '../data/authStore'
 import { clearCart } from '../data/cartStore'
 import { trackPurchase } from '../analytics'
 
 const route = useRoute()
-const paymentMethod = computed(() => (route.query.method === 'cod' ? 'cod' : 'stripe'))
+const paymentMethod = computed(() =>
+  ['cod', 'botim'].includes(route.query.method) ? route.query.method : 'stripe',
+)
 const title = computed(() =>
   paymentMethod.value === 'cod' ? 'Order placed successfully' : 'Order payment received',
 )
@@ -21,13 +23,19 @@ const message = computed(() =>
     : 'Your payment was completed successfully.',
 )
 const referenceLabel = computed(() =>
-  paymentMethod.value === 'cod' ? 'Sales order' : 'Session',
+  paymentMethod.value === 'cod' ? 'Sales order' : paymentMethod.value === 'botim' ? 'Payment' : 'Session',
 )
 const stripeSessionId = computed(() => {
   const value = route.query.session_id
   return Array.isArray(value) ? value[0] : value || ''
 })
-const referenceValue = computed(() => route.query.sales_order || stripeSessionId.value || '')
+const botimOrderNo = computed(() => {
+  const value = route.query.order
+  return Array.isArray(value) ? value[0] : value || ''
+})
+const referenceValue = computed(
+  () => route.query.sales_order || stripeSessionId.value || botimOrderNo.value || '',
+)
 const finalizeError = ref('')
 const salesOrderName = ref(Array.isArray(route.query.sales_order) ? route.query.sales_order[0] : route.query.sales_order || '')
 const purchaseOrders = ref(
@@ -114,6 +122,35 @@ onMounted(async () => {
       orderedProducts.value = response?.message?.items || []
       if (response?.message?.user) {
         setCurrentUser(response.message.user)
+      }
+    } catch (error) {
+      finalizeError.value = error.message
+      return
+    }
+  }
+
+  if (paymentMethod.value === 'botim' && botimOrderNo.value) {
+    try {
+      // Botim may confirm a few seconds after the redirect: retry while pending.
+      let result = null
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        result = (await finalizeBotimCheckout(botimOrderNo.value))?.message
+        if (result?.success || result?.payment_status !== 'pending') {
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+      }
+
+      if (!result?.success) {
+        finalizeError.value = result?.message || 'Your payment is being processed.'
+        return
+      }
+
+      salesOrderName.value = result.sales_order || salesOrderName.value
+      purchaseOrders.value = result.purchase_orders || purchaseOrders.value
+      orderedProducts.value = result.items || []
+      if (result.user) {
+        setCurrentUser(result.user)
       }
     } catch (error) {
       finalizeError.value = error.message

@@ -1,0 +1,119 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-11-27 00:00:00.000000",
+ "description": "Botim Money (PayBy) merchant account used for online card and wallet payments at checkout.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "sandbox_mode",
+  "partner_id",
+  "currency",
+  "column_break_main",
+  "notify_url",
+  "notification_ack_format",
+  "order_expiry_minutes",
+  "section_keys",
+  "merchant_private_key",
+  "botim_public_key"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "default": "1",
+   "description": "On: uat.test2pay.com (test). Off: api.payby.com (live).",
+   "fieldname": "sandbox_mode",
+   "fieldtype": "Check",
+   "label": "Sandbox Mode"
+  },
+  {
+   "description": "Merchant ID from the Botim Money merchant portal, sent as the Partner-Id header.",
+   "fieldname": "partner_id",
+   "fieldtype": "Data",
+   "label": "Partner ID",
+   "length": 12
+  },
+  {
+   "default": "AED",
+   "description": "Botim Money currently supports AED only.",
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Leave empty to use this site's /api/method/buy_in_minutes.botim_payment.botim_notify. Set it only when the site is reached through a tunnel or proxy (max 200 characters).",
+   "fieldname": "notify_url",
+   "fieldtype": "Data",
+   "label": "Notification URL Override",
+   "length": 200
+  },
+  {
+   "default": "JSON",
+   "description": "Botim Money's docs show both. Use what Botim Money confirms; if callbacks keep retrying, switch it.",
+   "fieldname": "notification_ack_format",
+   "fieldtype": "Select",
+   "label": "Notification Acknowledgement",
+   "options": "JSON\nPlain Text"
+  },
+  {
+   "default": "60",
+   "description": "How long the buyer has to pay before the order expires (max 2880).",
+   "fieldname": "order_expiry_minutes",
+   "fieldtype": "Int",
+   "label": "Order Expiry (Minutes)"
+  },
+  {
+   "fieldname": "section_keys",
+   "fieldtype": "Section Break",
+   "label": "Keys"
+  },
+  {
+   "description": "Your RSA private key (PEM, or the base64 text from the key generator). Used to sign every request. Upload the matching public key in the Botim Money merchant portal.",
+   "fieldname": "merchant_private_key",
+   "fieldtype": "Password",
+   "label": "Merchant Private Key"
+  },
+  {
+   "description": "Botim Money's public key, downloaded from the merchant portal. Used to verify responses and payment notifications.",
+   "fieldname": "botim_public_key",
+   "fieldtype": "Long Text",
+   "label": "Botim Money Public Key"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-27 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Buy In Minutes",
+ "name": "BIM Botim Money Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

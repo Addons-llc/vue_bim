@@ -380,19 +380,42 @@ def _store_seo(store_identifier):
 
 
 def _supplier_seo(supplier_name):
-	supplier = api.get_supplier_details(supplier_name)
-	if not supplier:
+	from buy_in_minutes.storefront import get_storefront, storefront_description
+
+	store = get_storefront(supplier_name)
+	if not store.get("found"):
 		return None
 
-	name = supplier.get("supplier_name") or supplier.get("name")
+	name = store.get("name")
+	description = _clean_description(storefront_description(store))
+	path = f"/suppliers/{supplier_name}"
+	# Store structured data: confirmed fields only.
+	store_json_ld = {
+		"@context": "https://schema.org",
+		"@type": "Store",
+		"name": name,
+		"url": _canonical(path),
+		"description": description,
+	}
+	if store.get("logo"):
+		store_json_ld["image"] = _absolute(store.get("logo"))
+	if store.get("service", {}).get("support_phone"):
+		store_json_ld["telephone"] = store["service"]["support_phone"]
+	if store.get("area"):
+		store_json_ld["address"] = {"@type": "PostalAddress", "addressLocality": store["area"], "addressCountry": "AE"}
+	if store.get("opening_time") and store.get("closing_time"):
+		store_json_ld["openingHours"] = f"Mo-Su {store['opening_time']}-{store['closing_time']}"
+
+	crumbs = [("Home", "/"), ("Stores", "/stores"), (name, path)]
 	return {
 		"heading": name,
-		"body_text": _plain_text(supplier.get("supplier_details")),
-		"links": _product_links(supplier=supplier.get("name")),
+		"body_text": store.get("description") or description,
+		"crumbs": crumbs,
+		"links": _product_links(supplier=store.get("supplier") or None, supplier_store=store.get("store_code") or None),
 		"title": f"{name} | {SITE_NAME}",
-		"description": _clean_description(supplier.get("supplier_details"))
-		or f"Shop products from {name} on {SITE_NAME}, delivered in minutes.",
-		"image": supplier.get("supplier_logo") or supplier.get("image"),
+		"description": description,
+		"image": store.get("logo"),
+		"json_ld": [store_json_ld, _breadcrumbs(crumbs)],
 	}
 
 

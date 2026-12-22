@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { currentUser } from '../../data/authStore'
+import { cartItemCount } from '../../data/cartStore'
 import { wishlistItemCount } from '../../data/wishlistStore'
 import AccountDrawer from './AccountDrawer.vue'
 
@@ -12,6 +13,8 @@ const isAccountDrawerOpen = ref(false)
 const activeLanguage = ref('en')
 const isAuthenticated = computed(() => Boolean(currentUser.value))
 const isWishlistActive = computed(() => route.name === 'wishlist' || wishlistItemCount.value > 0)
+const ordersRoutes = ['orders', 'order-details']
+const cartLabel = computed(() => `Cart, ${cartItemCount.value} ${cartItemCount.value === 1 ? 'item' : 'items'}`)
 const accountLabel = computed(() => {
   if (!currentUser.value) {
     return 'Login'
@@ -76,9 +79,41 @@ function toggleLanguage() {
             d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"
           />
         </svg>
-        <span class="wishlist-count">{{ wishlistItemCount }}</span>
+        <span v-if="wishlistItemCount" class="wishlist-count" aria-hidden="true">{{ wishlistItemCount }}</span>
       </span>
     </button>
+
+    <RouterLink
+      class="header-action-button header-icon-link is-orders"
+      :class="{ 'is-current': ordersRoutes.includes(route.name) }"
+      :to="{ name: 'orders' }"
+      aria-label="My orders"
+      title="My orders"
+      :aria-current="ordersRoutes.includes(route.name) ? 'page' : undefined"
+    >
+      <svg class="header-icon" aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 0 1 1-1Z" />
+        <path d="M9 8h6M9 12h6M9 16h3" />
+      </svg>
+    </RouterLink>
+
+    <RouterLink
+      class="header-action-button header-icon-link is-cart"
+      :class="{ 'is-current': route.name === 'cart', 'has-items': cartItemCount }"
+      :to="{ name: 'cart' }"
+      :aria-label="cartLabel"
+      title="Cart"
+      :aria-current="route.name === 'cart' ? 'page' : undefined"
+    >
+      <span class="header-icon-wrap">
+        <svg class="header-icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20 8H6.2" />
+          <circle cx="9.5" cy="19.5" r="1.4" />
+          <circle cx="17" cy="19.5" r="1.4" />
+        </svg>
+        <span v-if="cartItemCount" class="header-count" aria-hidden="true">{{ cartItemCount }}</span>
+      </span>
+    </RouterLink>
 
     <button
       class="logout-button"

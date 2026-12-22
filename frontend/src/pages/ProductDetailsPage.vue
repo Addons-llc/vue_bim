@@ -19,6 +19,7 @@ import { saveSelectedSupplier } from '../data/supplierSelectionStore'
 import { getProductById, getProductVariants, getProducts } from '../api/productApi'
 import { getBrand } from '../api/brandApi'
 import ProductCard from '../components/product/ProductCard.vue'
+import { isProductWishlisted, toggleProductWishlist } from '../data/wishlistStore'
 
 const route = useRoute()
 const router = useRouter()
@@ -194,7 +195,7 @@ const deliveryStatusMessage = computed(() => {
   }
 
   if (Number.isFinite(supplierDistanceKm.value) && supplierDistanceKm.value > 0) {
-    return `Deliverable within ${supplierDistanceKm.value.toFixed(1).replace(/\\.0$/, '')} km.`
+    return `Deliverable within ${supplierDistanceKm.value.toFixed(1).replace(/\.0$/, '')} km.`
   }
 
   return ''
@@ -348,6 +349,66 @@ const activeProductImage = computed(() =>
     || '',
 )
 
+// Main image: shimmer until it loads, a placeholder if it fails, and a full-size zoom viewer.
+const isMainImageLoaded = ref(false)
+const hasMainImageError = ref(false)
+const isZoomOpen = ref(false)
+
+watch(activeProductImage, () => {
+  isMainImageLoaded.value = false
+  hasMainImageError.value = false
+})
+
+function openImageZoom() {
+  if (activeProductImage.value && !hasMainImageError.value) {
+    isZoomOpen.value = true
+  }
+}
+
+function closeImageZoom() {
+  isZoomOpen.value = false
+}
+
+function handleZoomKeydown(event) {
+  if (!isZoomOpen.value) {
+    return
+  }
+
+  if (event.key === 'Escape') {
+    closeImageZoom()
+  } else if (event.key === 'ArrowLeft') {
+    moveProductDetailImage(-1)
+  } else if (event.key === 'ArrowRight') {
+    moveProductDetailImage(1)
+  }
+}
+
+const isWishlisted = computed(() => Boolean(product.value && isProductWishlisted(product.value.id)))
+
+function toggleWishlist() {
+  if (product.value) {
+    toggleProductWishlist(selectedSupplierProduct.value || product.value)
+  }
+}
+
+const productRating = computed(() => Number(product.value?.rating) || 0)
+const productReviewCount = computed(() => Number(product.value?.reviewCount) || 0)
+const hasProductRating = computed(() => productRating.value > 0 || productReviewCount.value > 0)
+const productReviewLabel = computed(() =>
+  productReviewCount.value === 1 ? '1 review' : `${productReviewCount.value} reviews`,
+)
+const productStockLabel = computed(() =>
+  isSelectedSupplierOutOfStock.value || product.value?.inStock === false ? 'Out of stock' : 'In stock',
+)
+const supplierAddress = computed(() =>
+  String(activeSupplierDetails.value?.customGoogleAddress || '').trim(),
+)
+const supplierDistanceLabel = computed(() =>
+  Number.isFinite(supplierDistanceKm.value) && supplierDistanceKm.value > 0
+    ? `${supplierDistanceKm.value.toFixed(1).replace(/\.0$/, '')} km away`
+    : '',
+)
+
 // A dropdown only when there is a real choice; a single supplier is shown as plain text.
 const supplierDetail = computed(() => (
   supplierOptions.value.length > 1
@@ -402,6 +463,36 @@ const productDetails = computed(() => {
 const relatedProductSuggestions = computed(() =>
   relatedProducts.value.filter((relatedProduct) => relatedProduct.id !== product.value?.id).slice(0, 8),
 )
+// Rows of the "Specifications" tab: everything except what the info rows and tabs already show.
+const SPECIFICATION_EXCLUDED_LABELS = new Set(['Supplier', 'Choose Supplier', 'Delivery time', 'Category', 'Supplier website'])
+const specificationRows = computed(() =>
+  productDetails.value.filter((detail) => !SPECIFICATION_EXCLUDED_LABELS.has(detail.label) && detail.type !== 'supplier'),
+)
+const detailTabs = computed(() => [
+  { id: 'overview', label: 'Overview', show: Boolean(productDescription.value || brandDescription.value) },
+  { id: 'specs', label: 'Specifications', show: specificationRows.value.length > 0 },
+  { id: 'delivery', label: 'Delivery Information', show: true },
+  { id: 'supplier', label: 'Supplier Details', show: hasSupplier.value },
+].filter((tab) => tab.show))
+const activeDetailTab = ref('overview')
+
+watch(detailTabs, (tabs) => {
+  if (!tabs.some((tab) => tab.id === activeDetailTab.value)) {
+    activeDetailTab.value = tabs[0]?.id || ''
+  }
+}, { immediate: true })
+
+function focusDetailTab(event, direction) {
+  const tabs = detailTabs.value
+  const index = tabs.findIndex((tab) => tab.id === activeDetailTab.value)
+  const nextTab = tabs[(index + direction + tabs.length) % tabs.length]
+
+  activeDetailTab.value = nextTab.id
+  event.currentTarget.parentElement
+    ?.querySelector(`[data-tab="${nextTab.id}"]`)
+    ?.focus()
+}
+
 let supplierOptionDistanceRequestId = 0
 let selectedSupplierDeliveryTimeRequestId = 0
 
@@ -663,6 +754,8 @@ async function loadProduct() {
     await refreshSelectedSupplierDeliveryTime()
     saveSelectedProduct(selectedSupplierProduct.value || product.value)
     activeImageIndex.value = 0
+    activeDetailTab.value = detailTabs.value[0]?.id || ''
+    isZoomOpen.value = false
     isProductDescriptionExpanded.value = false
     hasProductDetailLoaded.value = true
     trackViewItem(selectedSupplierProduct.value || product.value)
@@ -846,10 +939,12 @@ watch(productSizeOptions, (sizes) => {
 
 onMounted(() => {
   window.addEventListener(LOCATION_UPDATED_EVENT, refreshProductLocationContext)
+  window.addEventListener('keydown', handleZoomKeydown)
 })
 
 onUnmounted(() => {
   window.removeEventListener(LOCATION_UPDATED_EVENT, refreshProductLocationContext)
+  window.removeEventListener('keydown', handleZoomKeydown)
 })
 
 // Search/link-preview tags; product names repeat the server format in buy_in_minutes/seo.py.
@@ -867,106 +962,169 @@ usePageMeta(() =>
 )
 </script>
 
+
 <template>
   <p v-if="isLoading && !product" class="dashboard-message">Loading product details...</p>
   <p v-else-if="loadError" class="dashboard-message">{{ loadError }}</p>
 
-  <template v-else-if="product">
-    <nav class="product-detail-breadcrumbs" aria-label="Product location">
-      <RouterLink :to="{ name: 'home' }">Home</RouterLink>
-      <strong>{{ product.name }}</strong>
+  <div v-else-if="product" class="pdp-page">
+    <nav class="pdp-breadcrumbs" aria-label="Breadcrumb">
+      <ol>
+        <li>
+          <RouterLink :to="{ name: 'home' }">Home</RouterLink>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </li>
+        <li v-if="product.category">
+          <RouterLink :to="{ name: 'category-details', params: { categoryName: product.category } }">
+            {{ product.category }}
+          </RouterLink>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </li>
+        <li aria-current="page">{{ product.name }}</li>
+      </ol>
     </nav>
 
-    <article
-      class="product-detail-screen"
-      :aria-labelledby="`product-detail-title-${product.id}`"
-    >
-      <div
-        class="product-detail-media"
-        :class="{ 'has-thumbnails': productImages.length > 1 }"
-      >
-        <div v-if="productImages.length > 1" class="product-detail-thumbnails">
-          <button
-            v-for="(image, index) in productImages"
-            :key="image"
-            class="product-detail-thumbnail"
-            :class="{ 'is-active': activeImageIndex === index }"
-            type="button"
-            :aria-label="`Show ${product.name} image ${index + 1}`"
-            @click="selectProductDetailImage(index)"
-          >
-            <img :src="image" :alt="`${product.name} preview ${index + 1}`" />
-          </button>
-        </div>
-
-        <div class="product-detail-main-frame">
+    <!-- Image 58% / information and purchase 42% -->
+    <section class="pdp-overview" :aria-labelledby="`product-detail-title-${product.id}`">
+      <div class="pdp-gallery">
+        <div
+          class="pdp-image-frame"
+          :class="{ 'is-loading': activeProductImage && !isMainImageLoaded && !hasMainImageError }"
+        >
           <img
-            class="product-detail-main-image"
+            v-if="activeProductImage && !hasMainImageError"
+            class="pdp-main-image"
             :src="activeProductImage"
             :alt="product.name"
             fetchpriority="high"
             decoding="async"
+            @load="isMainImageLoaded = true"
+            @error="hasMainImageError = true"
+            @click="openImageZoom"
           />
+          <div v-else class="pdp-image-empty" role="img" :aria-label="`No image for ${product.name}`">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <circle cx="9" cy="10" r="2" />
+              <path d="m21 16-5-5-9 9" />
+            </svg>
+            <span>Image not available</span>
+          </div>
+
+          <button
+            class="pdp-icon-button pdp-wishlist"
+            :class="{ 'is-active': isWishlisted }"
+            type="button"
+            :aria-pressed="isWishlisted"
+            :aria-label="isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`"
+            @click="toggleWishlist"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />
+            </svg>
+          </button>
+
           <template v-if="productImages.length > 1">
             <button
-              class="product-detail-image-button is-left"
+              class="pdp-icon-button pdp-gallery-prev"
               type="button"
               :aria-label="`Show previous ${product.name} image`"
               @click="moveProductDetailImage(-1)"
             >
-              ‹
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
             </button>
             <button
-              class="product-detail-image-button is-right"
+              class="pdp-icon-button pdp-gallery-next"
               type="button"
               :aria-label="`Show next ${product.name} image`"
               @click="moveProductDetailImage(1)"
             >
-              ›
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
             </button>
-            <span class="product-detail-image-count">
-              {{ activeImageIndex + 1 }} / {{ productImages.length }}
-            </span>
           </template>
+
+          <button
+            v-if="activeProductImage && !hasMainImageError"
+            class="pdp-icon-button pdp-zoom"
+            type="button"
+            :aria-label="`Zoom ${product.name} image`"
+            @click="openImageZoom"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="6" />
+              <path d="m20 20-4.5-4.5M11 8.5v5M8.5 11h5" />
+            </svg>
+          </button>
+        </div>
+
+        <div v-if="productImages.length > 1" class="pdp-thumbnails" aria-label="Product gallery thumbnails">
+          <button
+            v-for="(image, index) in productImages"
+            :key="image"
+            class="pdp-thumbnail"
+            :class="{ 'is-active': activeImageIndex === index }"
+            type="button"
+            :aria-label="`Show ${product.name} image ${index + 1}`"
+            :aria-current="activeImageIndex === index"
+            @click="selectProductDetailImage(index)"
+          >
+            <img :src="image" :alt="''" loading="lazy" />
+          </button>
         </div>
       </div>
 
-      <div class="product-detail-content">
-        <RouterLink
-          v-if="brandName"
-          class="product-detail-category product-detail-brand-link"
-          :to="{ name: 'brand-details', params: { brandName } }"
-        >
-          {{ brandName }}
-        </RouterLink>
-        <p v-else-if="hasSupplier" class="product-detail-category">{{ supplierName }}</p>
-        <!-- Source listing is kept in productDetails below; avoid duplicating Brand under the brand link. -->
-        <!--
-        <p v-if="sourceListing" class="product-detail-category">
-          {{ sourceListing.label }}: {{ sourceListing.name }}
-        </p>
-        -->
-        <h1 :id="`product-detail-title-${product.id}`">{{ product.name }}</h1>
+      <div class="pdp-info">
+        <div class="pdp-heading">
+          <RouterLink
+            v-if="brandName"
+            class="pdp-eyebrow"
+            :to="{ name: 'brand-details', params: { brandName } }"
+          >
+            {{ brandName }}
+          </RouterLink>
+          <a v-else-if="hasSupplier" class="pdp-eyebrow" href="#pdp-supplier">{{ supplierName }}</a>
 
-        <div class="product-detail-price-row">
-          <span class="product-detail-price">
-            <span class="product-detail-currency">AED</span>
+          <h1 :id="`product-detail-title-${product.id}`">{{ product.name }}</h1>
+
+          <div class="pdp-meta">
+            <template v-if="hasProductRating">
+              <span class="pdp-rating">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" />
+                </svg>
+                {{ productRating }}
+              </span>
+              <span>{{ productReviewLabel }}</span>
+              <span aria-hidden="true">•</span>
+            </template>
+            <span
+              class="pdp-stock"
+              :class="{ 'is-out': productStockLabel === 'Out of stock' }"
+            >
+              {{ productStockLabel }}
+            </span>
+          </div>
+
+          <p class="pdp-price">
+            <span>AED</span>
             {{ product.price }}
-          </span>
+          </p>
         </div>
 
         <section
           v-if="productSizeOptions.length && !showVariantDropdowns"
-          class="product-detail-section product-size-section"
+          class="pdp-field"
+          aria-label="Size"
         >
-          <h3>Size</h3>
-          <div class="product-size-options" role="group" aria-label="Choose product size">
+          <span class="pdp-field-label">Size</span>
+          <div class="pdp-size-options" role="group" aria-label="Choose product size">
             <button
               v-for="size in productSizeOptions"
               :key="size"
-              class="product-size-option"
+              class="pdp-size-option"
               :class="{ 'is-selected': selectedProductSizeLabel === size }"
               type="button"
+              :aria-pressed="selectedProductSizeLabel === size"
               @click="selectProductSize(size)"
             >
               {{ size }}
@@ -974,182 +1132,106 @@ usePageMeta(() =>
           </div>
         </section>
 
-        <p
-          v-if="productDescription"
-          class="product-detail-description"
-          :class="{ 'is-collapsed': !isProductDescriptionExpanded && isProductDescriptionLong }"
-        >
-          {{ productDescription }}
-        </p>
-        <button
-          v-if="isProductDescriptionLong"
-          class="product-description-toggle"
-          type="button"
-          @click="toggleProductDescription"
-        >
-          {{ isProductDescriptionExpanded ? 'Show less' : 'Show more' }}
-        </button>
-
-        <dl v-if="productDetails.length" id="product-details" class="product-detail-list">
-          <div
-            v-for="detail in productDetails"
-            :key="detail.label"
-            class="product-detail-row"
-            :class="{ 'is-supplier-select-row': detail.type === 'supplier' }"
+        <section v-if="showVariantDropdowns" class="pdp-variants" aria-label="Available options">
+          <label
+            v-for="group in variantAttributeGroups"
+            :key="group.name"
+            class="pdp-field"
           >
-            <dt>{{ detail.label }}</dt>
-            <dd v-if="detail.type === 'supplier'">
-              <select
-                class="product-detail-supplier-select"
-                :value="supplierIdentifier"
-                aria-label="Choose Supplier"
-                @change="selectProductSupplier($event.target.value)"
+            <span class="pdp-field-label">{{ group.name }}</span>
+            <select
+              class="pdp-select"
+              :value="selectedVariantAttributes[group.name] || ''"
+              @change="updateVariantSelection(group.name, $event.target.value)"
+            >
+              <option value="" disabled>Select {{ group.name }}</option>
+              <option
+                v-for="option in getVariantOptionsForAttribute(group.name)"
+                :key="`${group.name}-${option}`"
+                :value="option"
               >
-                <option
-                  v-for="option in supplierOptions"
-                  :key="option.name"
-                  :value="option.name"
-                >
-                  {{ option.displayName }}{{ option.customOutOfStock ? ' (Out of stock)' : '' }}
-                </option>
-              </select>
+                {{ option }}
+              </option>
+            </select>
+          </label>
+          <p v-if="isLoadingVariants" class="pdp-muted-note">Loading options...</p>
+        </section>
+
+        <label v-if="supplierOptions.length > 1" class="pdp-field">
+          <span class="pdp-field-label">Choose Supplier</span>
+          <select
+            class="pdp-select"
+            :value="supplierIdentifier"
+            @change="selectProductSupplier($event.target.value)"
+          >
+            <option
+              v-for="option in supplierOptions"
+              :key="option.name"
+              :value="option.name"
+            >
+              {{ option.displayName }}{{ option.customOutOfStock ? ' (Out of stock)' : '' }}
+            </option>
+          </select>
+        </label>
+
+        <dl class="pdp-info-rows">
+          <div v-if="hasSupplier && supplierOptions.length <= 1">
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 10h16l-1.5-5h-13zM5 10v9h14v-9M10 19v-5h4v5" />
+              </svg>
+              Supplier
+            </dt>
+            <dd>{{ supplierName }}</dd>
+          </div>
+          <div>
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8" />
+                <path d="M12 8v4l3 2" />
+              </svg>
+              Delivery time
+            </dt>
+            <dd>{{ productDeliveryTimeLabel }}</dd>
+          </div>
+          <div v-if="product.category">
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
+              </svg>
+              Category
+            </dt>
+            <dd>{{ product.category }}</dd>
+          </div>
+          <div v-if="deliveryStatusMessage">
+            <dt>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" />
+                <circle cx="7" cy="17.5" r="1.5" />
+                <circle cx="17" cy="17.5" r="1.5" />
+              </svg>
+              Availability
+            </dt>
+            <dd>
+              <span
+                class="pdp-availability"
+                :class="{ 'is-blocked': isSelectedProductUnavailable, 'is-checking': isCheckingDeliverability }"
+              >
+                {{ deliveryStatusMessage.replace(/\.$/, '') }}
+              </span>
             </dd>
-            <dd v-else>{{ detail.value }}</dd>
           </div>
         </dl>
 
-        <section
-          v-if="showVariantDropdowns"
-          class="product-detail-section product-variant-dropdown-section"
-        >
-          <h3>Available Options</h3>
-          <div class="product-variant-dropdown-grid">
-            <label
-              v-for="group in variantAttributeGroups"
-              :key="group.name"
-              class="product-variant-dropdown-field"
-            >
-              <span>{{ group.name }}</span>
-              <select
-                :value="selectedVariantAttributes[group.name] || ''"
-                @change="updateVariantSelection(group.name, $event.target.value)"
-              >
-                <option value="" disabled>Select {{ group.name }}</option>
-                <option
-                  v-for="option in getVariantOptionsForAttribute(group.name)"
-                  :key="`${group.name}-${option}`"
-                  :value="option"
-                >
-                  {{ option }}
-                </option>
-              </select>
-            </label>
+        <div class="pdp-purchase">
+          <div class="pdp-total">
+            <span>Total</span>
+            <strong>AED {{ product.price }}</strong>
           </div>
-          <p v-if="isLoadingVariants" class="product-variant-status">Loading options...</p>
-        </section>
-
-        <section
-          v-if="brandDescription"
-          class="product-detail-section product-brand-about"
-          aria-labelledby="product-brand-about-title"
-        >
-          <h3 id="product-brand-about-title">About the brand</h3>
-          <p
-            class="product-detail-description"
-            :class="{ 'is-collapsed': !isBrandDescriptionExpanded && isBrandDescriptionLong }"
-          >
-            {{ brandDescription }}
-          </p>
-          <button
-            v-if="isBrandDescriptionLong"
-            class="product-description-toggle"
-            type="button"
-            @click="isBrandDescriptionExpanded = !isBrandDescriptionExpanded"
-          >
-            {{ isBrandDescriptionExpanded ? 'Show less' : 'Show more' }}
-          </button>
-        </section>
-      </div>
-
-      <aside class="product-detail-purchase" aria-label="Purchase options">
-        <RouterLink
-          v-if="hasSupplier"
-          class="product-detail-seller-card"
-          :to="{ name: 'supplier-details', params: { supplierName: supplierIdentifier } }"
-          @click="rememberSupplierSelection"
-        >
-          <span class="product-detail-seller-mark">
-            <img
-              v-if="supplierImage"
-              :src="supplierImage"
-              :alt="`${supplierName} logo`"
-            />
-            <span v-else>{{ supplierInitials }}</span>
-          </span>
-          <div>
-            <span>Sold by</span>
-            <strong>{{ supplierName }}</strong>
-          </div>
-        </RouterLink>
-
-        <div class="product-detail-trust-list">
-          <span>↩ Easy and hassle free returns</span>
-          <span>♢ Secure payments</span>
-        </div>
-
-        <div class="product-detail-footer">
-          <p
-            v-if="deliveryStatusMessage"
-            class="product-detail-delivery-status"
-            :class="{ 'is-blocked': isSelectedProductUnavailable }"
-          >
-            {{ deliveryStatusMessage }}
-          </p>
-
-          <div>
-            <span class="product-detail-total-label">Total</span>
-            <strong class="product-detail-total-price">
-              AED {{ product.price }}
-            </strong>
-          </div>
-
-          <template v-if="isRfqOnly">
-            <div
-              v-if="productQuantity"
-              class="product-quantity-control"
-              :aria-label="`${product.name} quantity`"
-            >
-              <button
-                type="button"
-                :aria-label="`Decrease ${product.name} quantity`"
-                @click="decreaseSelectedProductQuantity"
-              >
-                -
-              </button>
-              <span>{{ productQuantity }}</span>
-              <button
-                type="button"
-                :aria-label="`Increase ${product.name} quantity`"
-                :disabled="isSelectedProductUnavailable"
-                @click="addSelectedProductToCart"
-              >
-                +
-              </button>
-            </div>
-            <button
-              v-else
-              class="product-detail-add-button is-rfq"
-              type="button"
-              :disabled="isSelectedProductUnavailable"
-              @click="requestQuotationForProduct"
-            >
-              <span>{{ productDetailActionLabel }}</span>
-            </button>
-          </template>
 
           <div
-            v-else-if="productQuantity"
-            class="product-quantity-control"
+            v-if="productQuantity"
+            class="pdp-quantity"
             :aria-label="`${product.name} quantity`"
           >
             <button
@@ -1157,9 +1239,9 @@ usePageMeta(() =>
               :aria-label="`Decrease ${product.name} quantity`"
               @click="decreaseSelectedProductQuantity"
             >
-              -
+              −
             </button>
-            <span>{{ productQuantity }}</span>
+            <span aria-live="polite">{{ productQuantity }} in cart</span>
             <button
               type="button"
               :aria-label="`Increase ${product.name} quantity`"
@@ -1171,27 +1253,190 @@ usePageMeta(() =>
           </div>
           <button
             v-else
-            class="product-detail-add-button"
+            class="pdp-action"
+            :class="{ 'is-rfq': isRfqOnly }"
             type="button"
             :disabled="isSelectedProductUnavailable"
-            @click="addSelectedProductToCart"
+            @click="isRfqOnly ? requestQuotationForProduct() : addSelectedProductToCart()"
           >
             {{ productDetailActionLabel }}
           </button>
-        </div>
-      </aside>
-    </article>
 
+          <div class="pdp-trust">
+            <span>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+              Easy and hassle-free returns
+            </span>
+            <span>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              Secure payments
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Supplier profile -->
+    <section v-if="hasSupplier" id="pdp-supplier" class="pdp-supplier" aria-label="Supplier profile">
+      <div class="pdp-supplier-identity">
+        <span class="pdp-supplier-mark">
+          <img v-if="supplierImage" :src="supplierImage" :alt="`${supplierName} logo`" />
+          <span v-else>{{ supplierInitials }}</span>
+        </span>
+        <div>
+          <span class="pdp-supplier-sold-by">Sold by</span>
+          <h2>{{ supplierName }}</h2>
+          <p>
+            <span v-if="product.category">{{ product.category }}</span>
+            <span v-if="product.category && supplierDistanceLabel" aria-hidden="true">•</span>
+            <span v-if="supplierDistanceLabel">{{ supplierDistanceLabel }}</span>
+          </p>
+        </div>
+      </div>
+      <RouterLink
+        class="pdp-link"
+        :to="{ name: 'supplier-details', params: { supplierName: supplierIdentifier } }"
+        @click="rememberSupplierSelection"
+      >
+        View supplier profile
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+      </RouterLink>
+    </section>
+
+    <!-- Detail tabs -->
+    <section v-if="detailTabs.length" class="pdp-tabs" aria-label="Detailed product information">
+      <div class="pdp-tablist" role="tablist" aria-label="Product details tabs">
+        <button
+          v-for="tab in detailTabs"
+          :id="`pdp-tab-${tab.id}`"
+          :key="tab.id"
+          :data-tab="tab.id"
+          class="pdp-tab"
+          :class="{ 'is-active': activeDetailTab === tab.id }"
+          type="button"
+          role="tab"
+          :aria-selected="activeDetailTab === tab.id"
+          :aria-controls="`pdp-panel-${tab.id}`"
+          :tabindex="activeDetailTab === tab.id ? 0 : -1"
+          @click="activeDetailTab = tab.id"
+          @keydown.right.prevent="focusDetailTab($event, 1)"
+          @keydown.left.prevent="focusDetailTab($event, -1)"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+
+      <div
+        :id="`pdp-panel-${activeDetailTab}`"
+        class="pdp-tabpanel"
+        role="tabpanel"
+        :aria-labelledby="`pdp-tab-${activeDetailTab}`"
+      >
+        <template v-if="activeDetailTab === 'overview'">
+          <div v-if="productDescription" class="pdp-prose">
+            <h3>{{ product.name }}</h3>
+            <p :class="{ 'is-collapsed': !isProductDescriptionExpanded && isProductDescriptionLong }">
+              {{ productDescription }}
+            </p>
+            <button
+              v-if="isProductDescriptionLong"
+              class="pdp-text-button"
+              type="button"
+              @click="toggleProductDescription"
+            >
+              {{ isProductDescriptionExpanded ? 'Show less' : 'Show more' }}
+            </button>
+          </div>
+          <div v-if="brandDescription" class="pdp-prose">
+            <h3>About {{ brandName }}</h3>
+            <p :class="{ 'is-collapsed': !isBrandDescriptionExpanded && isBrandDescriptionLong }">
+              {{ brandDescription }}
+            </p>
+            <button
+              v-if="isBrandDescriptionLong"
+              class="pdp-text-button"
+              type="button"
+              @click="isBrandDescriptionExpanded = !isBrandDescriptionExpanded"
+            >
+              {{ isBrandDescriptionExpanded ? 'Show less' : 'Show more' }}
+            </button>
+          </div>
+        </template>
+
+        <dl v-else-if="activeDetailTab === 'specs'" class="pdp-spec-grid">
+          <div v-for="detail in specificationRows" :key="detail.label">
+            <dt>{{ detail.label }}</dt>
+            <dd>{{ detail.value }}</dd>
+          </div>
+        </dl>
+
+        <dl v-else-if="activeDetailTab === 'delivery'" class="pdp-spec-grid">
+          <div>
+            <dt>Delivery time</dt>
+            <dd>{{ productDeliveryTimeLabel }}</dd>
+          </div>
+          <div v-if="deliveryStatusMessage">
+            <dt>Availability</dt>
+            <dd>{{ deliveryStatusMessage }}</dd>
+          </div>
+          <div v-if="supplierAddress">
+            <dt>Dispatched from</dt>
+            <dd>{{ supplierAddress }}</dd>
+          </div>
+          <div v-if="isRfqOnly">
+            <dt>Ordering</dt>
+            <dd>Priced on quotation</dd>
+          </div>
+        </dl>
+
+        <dl v-else-if="activeDetailTab === 'supplier'" class="pdp-spec-grid">
+          <div>
+            <dt>Supplier</dt>
+            <dd>{{ supplierName }}</dd>
+          </div>
+          <div v-if="supplierAddress">
+            <dt>Address</dt>
+            <dd>{{ supplierAddress }}</dd>
+          </div>
+          <div v-if="productSupplierWebsite">
+            <dt>Website</dt>
+            <dd>
+              <a
+                class="pdp-link"
+                :href="/^https?:\/\//.test(productSupplierWebsite) ? productSupplierWebsite : `https://${productSupplierWebsite}`"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {{ productSupplierWebsite }}
+              </a>
+            </dd>
+          </div>
+          <div v-if="supplierDistanceLabel">
+            <dt>Distance</dt>
+            <dd>{{ supplierDistanceLabel }}</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- Related products -->
     <section
       v-if="isLoadingRelatedProducts || relatedProductSuggestions.length"
-      class="supplier-products-panel product-related-panel"
-      aria-label="Related products"
+      class="pdp-related"
+      aria-labelledby="pdp-related-title"
     >
-      <h2>Related products</h2>
-      <p v-if="isLoadingRelatedProducts" class="dashboard-message">
-        Loading related products...
-      </p>
-      <div v-else class="product-related-row">
+      <h2 id="pdp-related-title">Related products</h2>
+      <div v-if="isLoadingRelatedProducts" class="pdp-related-row" aria-busy="true">
+        <span v-for="index in 3" :key="index" class="pdp-related-skeleton" aria-hidden="true" />
+        <span class="pdp-visually-hidden">Loading related products...</span>
+      </div>
+      <div v-else class="pdp-related-row">
         <ProductCard
           v-for="relatedProduct in relatedProductSuggestions"
           :key="relatedProduct.id"
@@ -1201,5 +1446,40 @@ usePageMeta(() =>
         />
       </div>
     </section>
-  </template>
+
+    <!-- Zoom viewer -->
+    <Teleport to="body">
+      <div
+        v-if="isZoomOpen"
+        class="pdp-zoom-backdrop"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`${product.name} image`"
+        @click.self="closeImageZoom"
+      >
+        <button class="pdp-icon-button pdp-zoom-close" type="button" aria-label="Close image" @click="closeImageZoom">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+        <img class="pdp-zoom-image" :src="activeProductImage" :alt="product.name" />
+        <template v-if="productImages.length > 1">
+          <button
+            class="pdp-icon-button pdp-zoom-prev"
+            type="button"
+            aria-label="Previous image"
+            @click="moveProductDetailImage(-1)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+          </button>
+          <button
+            class="pdp-icon-button pdp-zoom-next"
+            type="button"
+            aria-label="Next image"
+            @click="moveProductDetailImage(1)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          </button>
+        </template>
+      </div>
+    </Teleport>
+  </div>
 </template>

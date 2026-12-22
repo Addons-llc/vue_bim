@@ -101,6 +101,8 @@ after_migrate = [
 	"buy_in_minutes.catalog_cache.clear_catalog_cache",
 	# Supplier Latitude / Longitude / Address, filled by the WhatsApp restaurant onboarding
 	"buy_in_minutes.restaurant_onboarding.setup_supplier_location_fields",
+	# Storefront tab (banners, hours, service info) on Supplier Store, where that DocType exists
+	"buy_in_minutes.storefront.ensure_storefront_fields",
 ]
 
 # Uninstallation
@@ -250,6 +252,13 @@ fixtures = [
 
 # Scheduled Tasks
 # ---------------
+
+scheduler_events = {
+	"cron": {
+		# Settle Botim Money payments whose notification never arrived.
+		"*/10 * * * *": ["buy_in_minutes.botim_payment.reconcile_pending_botim_payments"],
+	},
+}
 
 # scheduler_events = {
 # 	"all": [

@@ -102,11 +102,37 @@
     font-size: 10px;
   }
 
-  .logout-button {
-    min-width: 40px;
-    max-width: 40px;
-    min-height: 40px;
+  /* Wishlist, orders, cart and profile: one row of matching round icon buttons. */
+  .header-actions {
+    align-items: center;
+    gap: 6px;
+  }
+
+  .header-actions .wishlist-link,
+  .header-actions .header-icon-link,
+  .header-actions .logout-button {
+    width: 38px;
+    min-width: 38px;
+    max-width: 38px;
+    height: 38px;
+    min-height: 38px;
     padding: 0;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.04);
+  }
+
+  .header-actions .logout-button .action-svg {
+    width: 20px;
+    height: 20px;
+    flex-basis: 20px;
+  }
+
+  .header-actions .logout-button .account-avatar {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+    font-size: 12px;
   }
 
   .logout-button > span:not(.account-avatar) {
@@ -329,20 +355,26 @@
     order: 2;
     display: inline-flex;
     flex: 0 0 auto;
-    gap: 2px;
+    gap: 6px;
     margin-left: 0;
   }
 
-  .header-actions .language-toggle-button,
-  .header-actions .wishlist-link {
+  .header-actions .language-toggle-button {
     display: none;
   }
 
-  .header-actions .logout-button .action-svg {
-    width: 28px;
-    height: 28px;
-    flex-basis: 28px;
+  /* Phones: the same row of round icons, a little smaller. */
+  .header-actions .wishlist-link,
+  .header-actions .header-icon-link,
+  .header-actions .logout-button {
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
+
+
 
   .header-actions .wishlist-copy {
     gap: 6px;
