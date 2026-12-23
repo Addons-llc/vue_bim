@@ -240,6 +240,13 @@ function mapStorefront(store = {}) {
       linkedin: store.social?.linkedin || '',
       googleMap: store.social?.google_map || '',
     },
+    contact: {
+      phone: store.contact?.phone || '',
+      email: store.contact?.email || '',
+      whatsapp: store.contact?.whatsapp || '',
+      address: store.contact?.address || '',
+      businessHours: store.contact?.business_hours || '',
+    },
     storeType: store.store_type || '',
     area: store.area || '',
     openingTime: store.opening_time || '',

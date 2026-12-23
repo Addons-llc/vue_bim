@@ -4,7 +4,8 @@ Everything here is scoped to one supplier on the server: the products, categorie
 counts and sales picks all come from that supplier's own published Items. Only customer-safe
 fields leave this module: the Supplier master's phone and email, bank and tax details are
 never returned. The store's own public contact fields (Supplier Store contact number,
-WhatsApp number, email) are shown, because a store fills those in for its customers.
+WhatsApp number, email) are shown, because a store fills those in for its customers. So are
+the contact details and links on its Supplier Website Profile, for the same reason.
 """
 
 import re
@@ -430,7 +431,15 @@ SOCIAL_LINKS = {
 	"facebook": "facebook",
 	"google_map": "googlemap",
 }
-SOCIAL_FIELDTYPES = ("Data", "Small Text", "Text", "Long Text")
+# Contact fields of the same profile, matched on the whole fieldname or label.
+PROFILE_CONTACT_FIELDS = {
+	"phone": "contactphone",
+	"email": "contactemail",
+	"whatsapp": "whatsappnumber",
+	"address": "address",
+	"business_hours": "businesshours",
+}
+PROFILE_FIELDTYPES = ("Data", "Phone", "Small Text", "Text", "Long Text", "Text Editor")
 
 
 def _public_url(value):
@@ -438,7 +447,7 @@ def _public_url(value):
 	url = str(value or "").strip()
 	if url and not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.IGNORECASE):
 		url = f"https://{url.lstrip('/')}"
-	return url if re.match(r"^https?://[^\s/<>\"']+\.[^\s<>\"']+$", url, re.IGNORECASE) else ""
+	return url if re.match(r"^https?://[^\s/<>\"']+\.[^\s<>\"]+$", url, re.IGNORECASE) else ""
 
 
 def _website_profile_name(doctype, store, supplier_id):
@@ -448,17 +457,17 @@ def _website_profile_name(doctype, store, supplier_id):
 	return name
 
 
-def _social_links(store, supplier_id):
-	"""The supplier's own links from their Supplier Website Profile, for the store footer."""
+def _website_profile_details(store, supplier_id):
+	"""{"social", "contact"} from the supplier's Supplier Website Profile, for the store footer."""
 	doctype = api._find_supplier_website_profile_doctype()
 	name = _website_profile_name(doctype, store, supplier_id) if doctype else ""
+	links, contact = {}, {}
 	if not name:
-		return {}
+		return {"social": links, "contact": contact}
 
 	profile = frappe.get_doc(doctype, name)
-	links = {}
 	for field in profile.meta.fields:
-		if field.fieldtype not in SOCIAL_FIELDTYPES:
+		if field.fieldtype not in PROFILE_FIELDTYPES:
 			continue
 		names = [re.sub(r"[^a-z]", "", (text or "").lower()) for text in (field.fieldname, field.label)]
 		for key, keyword in SOCIAL_LINKS.items():
@@ -466,7 +475,12 @@ def _social_links(store, supplier_id):
 				url = _public_url(profile.get(field.fieldname))
 				if url:
 					links[key] = url
-	return links
+		for key, keyword in PROFILE_CONTACT_FIELDS.items():
+			if key not in contact and keyword in names:
+				text = strip_html(str(profile.get(field.fieldname) or "")).strip()
+				if text:
+					contact[key] = text
+	return {"social": links, "contact": contact}
 
 
 def _build_profile(identifier):
@@ -505,7 +519,7 @@ def _build_profile(identifier):
 		"primary_colour": store_row.get("primary_colour") or "",
 		"website": _first(store_row, ("website", "store_website")) or supplier.get("website") or "",
 		"whatsapp": store_row.get("whatsapp_number") or "",
-		"social": _social_links(store, supplier_id),
+		**_website_profile_details(store, supplier_id),
 		"store_type": store_doc.get("bim_store_type") or (categories[0]["name"] if categories else ""),
 		"area": store_doc.get("bim_store_area") or "",
 		"opening_time": _time_label(store_doc.get("bim_opening_time")),

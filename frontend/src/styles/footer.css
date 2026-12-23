@@ -171,6 +171,7 @@
 
 .bf-store-facts dd {
   min-width: 0;
+  white-space: pre-line;
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;

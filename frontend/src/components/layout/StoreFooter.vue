@@ -19,14 +19,21 @@ watch(() => props.store.logo, () => {
 })
 
 const service = computed(() => props.store.service || {})
+// Supplier Website Profile details come first; the Supplier Store ones fill any gaps.
+const profileContact = computed(() => props.store.contact || {})
 const categories = computed(() => (props.store.categories || []).slice(0, MAX_CATEGORIES))
 
 const facts = computed(() => {
   const { area, openingTime, closingTime, minimumOrder } = props.store
 
   return [
-    { label: 'Area', value: area },
-    { label: 'Hours', value: openingTime && closingTime ? `${openingTime} – ${closingTime}` : '' },
+    { label: 'Address', value: profileContact.value.address },
+    { label: 'Area', value: profileContact.value.address ? '' : area },
+    {
+      label: 'Hours',
+      value: profileContact.value.businessHours
+        || (openingTime && closingTime ? `${openingTime} – ${closingTime}` : ''),
+    },
     { label: 'Delivers to', value: service.value.deliveryAreas },
     { label: 'Minimum order', value: minimumOrder ? `AED ${minimumOrder}` : '' },
     { label: 'Payment', value: (service.value.payments || []).join(', ') },
@@ -40,14 +47,16 @@ function whatsappUrl(number) {
 }
 
 const contacts = computed(() => {
-  const { supportPhone, supportEmail, supportWhatsapp } = service.value
+  const phone = profileContact.value.phone || service.value.supportPhone
+  const email = profileContact.value.email || service.value.supportEmail
+  const whatsapp = profileContact.value.whatsapp || service.value.supportWhatsapp
   const website = String(props.store.website || '').trim()
   const websiteUrl = website && !/^https?:\/\//i.test(website) ? `https://${website}` : website
 
   return [
-    { key: 'phone', label: supportPhone, href: supportPhone ? `tel:${String(supportPhone).replace(/\s+/g, '')}` : '' },
-    { key: 'whatsapp', label: 'WhatsApp', href: whatsappUrl(supportWhatsapp), external: true },
-    { key: 'email', label: supportEmail, href: supportEmail ? `mailto:${supportEmail}` : '' },
+    { key: 'phone', label: phone, href: phone ? `tel:${String(phone).replace(/[^\d+]/g, '')}` : '' },
+    { key: 'whatsapp', label: 'WhatsApp', href: whatsappUrl(whatsapp), external: true },
+    { key: 'email', label: email, href: email ? `mailto:${email}` : '' },
     { key: 'website', label: 'Website', href: websiteUrl, external: true },
   ].filter((contact) => contact.href)
 })
