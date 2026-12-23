@@ -196,6 +196,7 @@ doc_events = {
 			"Brand",
 			"Supplier",
 			"Supplier Store",
+			"Supplier Website Profile",
 			"Product Bundle",
 			"Price List",
 		)

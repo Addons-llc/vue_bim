@@ -7,6 +7,8 @@ never returned. The store's own public contact fields (Supplier Store contact nu
 WhatsApp number, email) are shown, because a store fills those in for its customers.
 """
 
+import re
+
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.query_builder import Order
@@ -420,6 +422,53 @@ def _payment_methods():
 	return methods
 
 
+# Supplier Website Profile is not part of this app, so its link fields are found by what their
+# fieldname or label contains (letters only), e.g. "Google Map URL" -> googlemapurl.
+SOCIAL_LINKS = {
+	"linkedin": "linkedin",
+	"instagram": "instagram",
+	"facebook": "facebook",
+	"google_map": "googlemap",
+}
+SOCIAL_FIELDTYPES = ("Data", "Small Text", "Text", "Long Text")
+
+
+def _public_url(value):
+	"""A safe http(s) link, or "" for anything else (javascript: links, embed code, plain words)."""
+	url = str(value or "").strip()
+	if url and not re.match(r"^[a-z][a-z0-9+.-]*:", url, re.IGNORECASE):
+		url = f"https://{url.lstrip('/')}"
+	return url if re.match(r"^https?://[^\s/<>\"']+\.[^\s<>\"']+$", url, re.IGNORECASE) else ""
+
+
+def _website_profile_name(doctype, store, supplier_id):
+	name = api._get_matching_supplier_website_profile_name(doctype, supplier_id) if supplier_id else ""
+	if not name and store and frappe.get_meta(doctype).has_field("supplier_store"):
+		name = frappe.db.get_value(doctype, {"supplier_store": store.name}, "name")
+	return name
+
+
+def _social_links(store, supplier_id):
+	"""The supplier's own links from their Supplier Website Profile, for the store footer."""
+	doctype = api._find_supplier_website_profile_doctype()
+	name = _website_profile_name(doctype, store, supplier_id) if doctype else ""
+	if not name:
+		return {}
+
+	profile = frappe.get_doc(doctype, name)
+	links = {}
+	for field in profile.meta.fields:
+		if field.fieldtype not in SOCIAL_FIELDTYPES:
+			continue
+		names = [re.sub(r"[^a-z]", "", (text or "").lower()) for text in (field.fieldname, field.label)]
+		for key, keyword in SOCIAL_LINKS.items():
+			if key not in links and any(keyword in text for text in names):
+				url = _public_url(profile.get(field.fieldname))
+				if url:
+					links[key] = url
+	return links
+
+
 def _build_profile(identifier):
 	store, supplier_id = _resolve(identifier)
 	if not store and not supplier_id:
@@ -456,6 +505,7 @@ def _build_profile(identifier):
 		"primary_colour": store_row.get("primary_colour") or "",
 		"website": _first(store_row, ("website", "store_website")) or supplier.get("website") or "",
 		"whatsapp": store_row.get("whatsapp_number") or "",
+		"social": _social_links(store, supplier_id),
 		"store_type": store_doc.get("bim_store_type") or (categories[0]["name"] if categories else ""),
 		"area": store_doc.get("bim_store_area") or "",
 		"opening_time": _time_label(store_doc.get("bim_opening_time")),

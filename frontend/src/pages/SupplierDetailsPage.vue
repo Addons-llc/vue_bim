@@ -12,7 +12,7 @@ import SupplierReviews from '../components/supplier/storefront/SupplierReviews.v
 import SupplierServiceStrip from '../components/supplier/storefront/SupplierServiceStrip.vue'
 import { pageTitle, usePageMeta } from '../composables/usePageMeta'
 import { saveSelectedProduct } from '../data/productSelectionStore'
-import { clearStorefrontBrand, setStorefrontBrand } from '../data/storefrontBrand'
+import { clearStorefrontBrand, setStorefrontBrand, setStorefrontProfile } from '../data/storefrontBrand'
 import { productRoute } from '../utils/productRoute'
 
 const PAGE_LENGTH = 12
@@ -286,13 +286,14 @@ onMounted(async () => {
   trackHeaderHeight()
 })
 
-/* ---------- Site header shows this store's logo ---------- */
+/* ---------- Site header and footer show this store ---------- */
 
 watch(
   () => (storeStatus.value === 'ready' && store.value ? store.value : null),
   (value) => {
     if (value) {
       setStorefrontBrand({ logo: value.logo, name: value.name, path: route.path })
+      setStorefrontProfile(value)
     } else {
       clearStorefrontBrand()
     }

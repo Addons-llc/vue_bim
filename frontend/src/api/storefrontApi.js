@@ -234,6 +234,12 @@ function mapStorefront(store = {}) {
     primaryColour: store.primary_colour || '',
     website: store.website || '',
     whatsapp: store.whatsapp || '',
+    social: {
+      facebook: store.social?.facebook || '',
+      instagram: store.social?.instagram || '',
+      linkedin: store.social?.linkedin || '',
+      googleMap: store.social?.google_map || '',
+    },
     storeType: store.store_type || '',
     area: store.area || '',
     openingTime: store.opening_time || '',

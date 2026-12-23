@@ -139,6 +139,77 @@
   color: var(--bf-accent);
 }
 
+.bf-links a {
+  overflow-wrap: anywhere;
+}
+
+/* Store footer (supplier page) */
+.bf .bf-store-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.bf-store-facts {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.bf-store-facts div {
+  display: flex;
+  gap: 8px;
+}
+
+.bf-store-facts dt {
+  flex: 0 0 104px;
+  color: var(--bf-muted);
+}
+
+.bf-store-facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bf-social {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.bf-social a {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--bf-line);
+  border-radius: 12px;
+  background: var(--bf-bg-2);
+  color: #ffffff;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.bf-social a:active,
+.bf-social a:focus-visible {
+  border-color: var(--bf-accent);
+  color: var(--bf-accent);
+}
+
+.bf-social svg {
+  width: 20px;
+  height: 20px;
+}
+
+.bf-bottom a {
+  color: #ffffff;
+}
+
 /* Bottom bar */
 .bf-bottom {
   display: flex;
@@ -177,6 +248,11 @@
   .bf-app:hover {
     border-color: var(--bf-accent);
     transform: translateY(-2px);
+  }
+
+  .bf-social a:hover {
+    border-color: var(--bf-accent);
+    color: var(--bf-accent);
   }
 
   .bf-links a:hover {

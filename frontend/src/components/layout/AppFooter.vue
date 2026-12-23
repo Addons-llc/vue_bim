@@ -1,11 +1,20 @@
 <script setup>
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { appStoreUrl, playStoreUrl } from '../../data/partnerLinks'
+import { storefrontProfile } from '../../data/storefrontBrand'
+import StoreFooter from './StoreFooter.vue'
 
 const appBase = import.meta.env.BASE_URL
+const route = useRoute()
+
+// On a store page the footer carries that store's own details.
+const store = computed(() => (route.name === 'supplier-details' ? storefrontProfile.value : null))
 </script>
 
 <template>
-  <footer class="bf" @touchstart.passive="() => {}">
+  <StoreFooter v-if="store" :store="store" />
+  <footer v-else class="bf" @touchstart.passive="() => {}">
     <div class="bf-main">
       <section class="bf-brand">
         <a class="bf-logo" :href="appBase" aria-label="Buy In Minutes home">

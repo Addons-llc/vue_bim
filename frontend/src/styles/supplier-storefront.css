@@ -1,7 +1,8 @@
 /*
  * Supplier storefront (pages/SupplierDetailsPage.vue + components/supplier/storefront/*).
  * Every rule is under .sfp-page / .sfp-*; nothing here touches other pages.
- * The page fills the shared --content-width so it lines up with the site header and footer.
+ * The banner runs edge to edge; every other section keeps the shared --content-width so it
+ * lines up with the site header and footer.
  */
 
 .sfp-page {
@@ -31,6 +32,26 @@
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 16px;
   line-height: 1.5;
+}
+
+/* The page spans the screen for the banner, and each section sets its own width. */
+.page-shell:has(> .sfp-page) {
+  width: 100%;
+}
+
+/* A banner at the top (or its loading placeholder) sits right under the site header. */
+.page-shell:has(> .sfp-page > :is(.sfp-loading, h1 + .sfp-hero)) {
+  padding-top: 0;
+}
+
+.sfp-page > *,
+.sfp-loading > .sfp-product-grid {
+  width: var(--content-width);
+  margin-inline: auto;
+}
+
+.sfp-page > :is(.sfp-hero, .sfp-loading) {
+  width: 100%;
 }
 
 .sfp-page *,
@@ -246,9 +267,8 @@
 
 .sfp-hero {
   position: relative;
-  height: clamp(400px, 34vw, 460px);
+  height: clamp(400px, 34vw, 560px);
   overflow: hidden;
-  border-radius: var(--sfp-radius-hero);
   background: #0f1a1e;
   isolation: isolate;
 }
@@ -295,7 +315,7 @@
 .sfp-hero-copy {
   position: absolute;
   top: 50%;
-  left: 88px;
+  left: max(88px, calc((100% - 1380px) / 2));
   z-index: 2;
   display: grid;
   justify-items: start;
@@ -423,7 +443,7 @@
   gap: 32px;
   height: 100%;
   min-height: inherit;
-  padding: 48px 56px;
+  padding: 48px max(24px, calc((100% - 1380px) / 2));
 }
 
 .sfp-hero-fallback h2 {
@@ -1014,8 +1034,8 @@
 }
 
 .sfp-skeleton.is-hero {
-  height: clamp(400px, 34vw, 460px);
-  border-radius: var(--sfp-radius-hero);
+  height: clamp(400px, 34vw, 560px);
+  border-radius: 0;
 }
 
 .sfp-skeleton.is-image {
@@ -1395,7 +1415,6 @@
 
   .sfp-hero {
     height: clamp(320px, 92vw, 360px);
-    border-radius: 20px;
   }
 
   .sfp-hero-slide::after {
