@@ -114,17 +114,35 @@ def _ensure_global_session_expiry(session_expiry):
 	frappe.defaults.set_global_default("session_expiry", session_expiry)
 
 
+def _get_test_login():
+	"""Return (otp, phone numbers) for test logins, which skip the SMS.
+
+	Set on the BIM Twilio Verify Settings page, or with `phone_login_test_otp`
+	and `phone_login_test_phone_numbers` in site_config.json. The page wins.
+	"""
+	if frappe.db.exists("DocType", SETTINGS_DOCTYPE):
+		settings = frappe.get_single(SETTINGS_DOCTYPE)
+		otp = (settings.get("test_otp") or "").strip()
+		numbers = [
+			number.strip() for number in (settings.get("test_phone_numbers") or "").split(",") if number.strip()
+		]
+		if otp and numbers:
+			return otp, numbers
+
+	return str(_get_conf_value("phone_login_test_otp") or ""), _get_conf_list("phone_login_test_phone_numbers")
+
+
 def _get_test_otp():
-	otp = _get_conf_value("phone_login_test_otp")
-	return otp if otp and OTP_PATTERN.match(otp) else None
+	otp, _numbers = _get_test_login()
+	return otp if OTP_PATTERN.match(otp) else None
 
 
 def _is_test_otp_enabled(phone_number):
-	test_otp = _get_test_otp()
-	if not test_otp:
+	if not _get_test_otp():
 		return False
 
-	return phone_number in {_normalize_phone(phone) for phone in _get_conf_list("phone_login_test_phone_numbers")}
+	_otp, numbers = _get_test_login()
+	return phone_number in {_normalize_phone(phone) for phone in numbers}
 
 
 def _check_otp_rate_limit(action, phone_number, limit):

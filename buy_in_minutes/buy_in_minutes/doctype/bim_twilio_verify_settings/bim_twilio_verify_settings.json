@@ -10,7 +10,10 @@
     "default_country_code",
     "account_sid",
     "auth_token",
-    "verify_service_sid"
+    "verify_service_sid",
+    "test_login_section",
+    "test_phone_numbers",
+    "test_otp"
   ],
   "fields": [
     {
@@ -30,26 +33,45 @@
       "fieldname": "account_sid",
       "fieldtype": "Data",
       "label": "Account SID",
-      "reqd": 1
+      "mandatory_depends_on": "eval:doc.enabled"
     },
     {
       "fieldname": "auth_token",
       "fieldtype": "Password",
       "label": "Auth Token",
-      "reqd": 1
+      "mandatory_depends_on": "eval:doc.enabled"
     },
     {
       "fieldname": "verify_service_sid",
       "fieldtype": "Data",
       "label": "Verify Service SID",
-      "reqd": 1
+      "mandatory_depends_on": "eval:doc.enabled"
+    },
+    {
+      "collapsible": 0,
+      "description": "For app store reviewers. These numbers log in with the Test OTP and never receive an SMS. Never add a real customer's number.",
+      "fieldname": "test_login_section",
+      "fieldtype": "Section Break",
+      "label": "Test Login"
+    },
+    {
+      "description": "With country code, separated by commas. Example: +971500000000",
+      "fieldname": "test_phone_numbers",
+      "fieldtype": "Small Text",
+      "label": "Test Phone Numbers"
+    },
+    {
+      "description": "6 digits. Leave both fields empty to turn off test login from this page.",
+      "fieldname": "test_otp",
+      "fieldtype": "Data",
+      "label": "Test OTP"
     }
   ],
   "grid_page_length": 50,
   "index_web_pages_for_search": 0,
   "issingle": 1,
   "links": [],
-  "modified": "2026-07-30 00:00:00.000000",
+  "modified": "2026-12-23 15:45:00.000000",
   "modified_by": "Administrator",
   "module": "Buy In Minutes",
   "name": "BIM Twilio Verify Settings",
