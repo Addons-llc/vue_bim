@@ -427,6 +427,46 @@
   height: 16px !important;
 }
 
+/* Finished artwork: shown whole, with a blurred copy filling any space beside it. */
+.sfp-page .sfp-hero.is-artwork {
+  height: auto;
+  max-height: 640px;
+  aspect-ratio: var(--sfp-hero-ratio, 1.7778);
+}
+
+.sfp-hero-slide.is-image-only::after {
+  content: none;
+}
+
+.sfp-hero-slide.is-image-only .sfp-hero-image img {
+  object-fit: contain;
+  object-position: center;
+}
+
+.sfp-hero-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(28px);
+  transform: scale(1.12);
+}
+
+.sfp-hero-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.sfp-hero-hit:focus-visible {
+  outline: 3px solid var(--sfp-teal);
+  outline-offset: -6px;
+}
+
 /* Fallback hero: the store's logo and name on a soft gradient. */
 .sfp-hero.is-fallback {
   height: auto;

@@ -4,7 +4,7 @@ import frappe
 
 CATALOG_CACHE_TTL = 300
 CATALOG_CACHE_VERSION_KEY = "buy_in_minutes:catalog_cache_version"
-CATALOG_FILE_DOCTYPES = ("Item", "Item Group", "Brand", "Supplier", "Supplier Store")
+CATALOG_FILE_DOCTYPES = ("Item", "Item Group", "Brand", "Supplier", "Supplier Store", "Supplier Website Profile")
 
 
 def _get_catalog_cache_version():

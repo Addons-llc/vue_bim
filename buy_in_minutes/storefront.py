@@ -24,6 +24,7 @@ STORE_DOCTYPE = "Supplier Store"
 BANNER_DOCTYPE = "BIM Store Banner"
 BANNER_FIELD = "bim_store_banners"
 MAX_BANNERS = 3
+MAX_PROFILE_BANNERS = 6
 ITEM_LIMIT = 2000
 PAGE_LENGTH_DEFAULT = 12
 PAGE_LENGTH_MAX = 48
@@ -439,6 +440,18 @@ PROFILE_CONTACT_FIELDS = {
 	"address": "address",
 	"business_hours": "businesshours",
 }
+# Where the profile may hold the business's full name, best first (matched like the above).
+PROFILE_NAME_FIELDS = (
+	"displayname",
+	"companyname",
+	"businessname",
+	"tradename",
+	"brandname",
+	"suppliername",
+	"websitename",
+	"websitetitle",
+	"title",
+)
 PROFILE_FIELDTYPES = ("Data", "Phone", "Small Text", "Text", "Long Text", "Text Editor")
 
 
@@ -457,13 +470,79 @@ def _website_profile_name(doctype, store, supplier_id):
 	return name
 
 
+def _profile_company_name(profile, known_names):
+	"""The full business name, e.g. "Addons Printing and Packaging" for the store "Addons Printing".
+
+	A field that only repeats a name the storefront already has is passed over."""
+	values = {}
+	for field in profile.meta.fields:
+		if field.fieldtype not in PROFILE_FIELDTYPES:
+			continue
+		value = strip_html(str(profile.get(field.fieldname) or "")).strip()
+		for text in (field.fieldname, field.label):
+			if value:
+				values.setdefault(re.sub(r"[^a-z]", "", (text or "").lower()), value)
+
+	known = {str(name).strip().lower() for name in known_names if name}
+	return next(
+		(values[key] for key in PROFILE_NAME_FIELDS if key in values and values[key].lower() not in known),
+		"",
+	)
+
+
+def _is_banner_field(field):
+	text = f"{field.fieldname or ''} {field.label or ''}".lower()
+	return "banner" in text or "hero" in text
+
+
+def _profile_banners(profile):
+	"""The profile's Banner Images: a table with an image column, or image fields on the profile.
+
+	They are finished artwork, so they carry no headline and the page adds no text to them."""
+	images = []
+	for field in profile.meta.fields:
+		if not _is_banner_field(field):
+			continue
+		if field.fieldtype in ("Table", "Table MultiSelect"):
+			for row in sorted(profile.get(field.fieldname) or [], key=lambda row: row.idx or 0):
+				if row.meta.has_field("enabled") and not cint(row.get("enabled")):
+					continue
+				images.append(
+					next(
+						(
+							row.get(column.fieldname)
+							for column in row.meta.fields
+							if column.fieldtype in ("Attach Image", "Attach") and row.get(column.fieldname)
+						),
+						None,
+					)
+				)
+		elif field.fieldtype in ("Attach Image", "Attach"):
+			images.append(profile.get(field.fieldname))
+
+	# Private files would not load for shoppers.
+	public = [image for image in images if image and not image.startswith("/private/")]
+	return [
+		{
+			"label": "",
+			"headline": "",
+			"text": "",
+			"button_label": "",
+			"link": "",
+			"desktop_image": image,
+			"mobile_image": "",
+		}
+		for image in list(dict.fromkeys(public))[:MAX_PROFILE_BANNERS]
+	]
+
+
 def _website_profile_details(store, supplier_id):
-	"""{"social", "contact"} from the supplier's Supplier Website Profile, for the store footer."""
+	"""Banners, social links, contact details and company name from the Supplier Website Profile."""
 	doctype = api._find_supplier_website_profile_doctype()
 	name = _website_profile_name(doctype, store, supplier_id) if doctype else ""
 	links, contact = {}, {}
 	if not name:
-		return {"social": links, "contact": contact}
+		return {"social": links, "contact": contact, "company_name": "", "banners": []}
 
 	profile = frappe.get_doc(doctype, name)
 	for field in profile.meta.fields:
@@ -480,7 +559,14 @@ def _website_profile_details(store, supplier_id):
 				text = strip_html(str(profile.get(field.fieldname) or "")).strip()
 				if text:
 					contact[key] = text
-	return {"social": links, "contact": contact}
+
+	known_names = (supplier_id, store.get("store_name") if store else "")
+	return {
+		"social": links,
+		"contact": contact,
+		"company_name": _profile_company_name(profile, known_names),
+		"banners": _profile_banners(profile),
+	}
 
 
 def _build_profile(identifier):
@@ -507,6 +593,8 @@ def _build_profile(identifier):
 	)
 	minimum_order = flt(store_doc.get("bim_minimum_order"))
 
+	website_profile = _website_profile_details(store, supplier_id)
+
 	profile = {
 		"found": True,
 		"id": supplier_id or store.name,
@@ -519,14 +607,17 @@ def _build_profile(identifier):
 		"primary_colour": store_row.get("primary_colour") or "",
 		"website": _first(store_row, ("website", "store_website")) or supplier.get("website") or "",
 		"whatsapp": store_row.get("whatsapp_number") or "",
-		**_website_profile_details(store, supplier_id),
+		"social": website_profile["social"],
+		"contact": website_profile["contact"],
+		"company_name": website_profile["company_name"],
 		"store_type": store_doc.get("bim_store_type") or (categories[0]["name"] if categories else ""),
 		"area": store_doc.get("bim_store_area") or "",
 		"opening_time": _time_label(store_doc.get("bim_opening_time")),
 		"closing_time": _time_label(store_doc.get("bim_closing_time")),
 		"minimum_order": minimum_order if minimum_order > 0 else None,
 		"seller_since": store_row.get("seller_since") or supplier.get("custom_seller_since") or "",
-		"banners": _active_banners(store),
+		# The Supplier Website Profile's Banner Images, else the banners set on the Supplier Store.
+		"banners": website_profile["banners"] or _active_banners(store),
 		"categories": categories,
 		"product_count": len(items),
 		"service": {

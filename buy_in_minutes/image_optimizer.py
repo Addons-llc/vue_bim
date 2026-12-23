@@ -1,7 +1,7 @@
 """Web-sized WebP copies of catalog images.
 
 Photos uploaded in ERPNext are often several MB. For each public JPEG/PNG attached to a
-catalog record (Item, Item Group, Brand, Supplier, Supplier Store) this writes a sibling
+catalog record (Item, Item Group, Brand, Supplier, Supplier Store, Supplier Website Profile) this writes a sibling
 file next to the original:
 
     /files/amul-butter.jpg  ->  /files/amul-butter.web.webp   (max 1000px, quality 80)

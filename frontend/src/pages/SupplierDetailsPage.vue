@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
         />
 
         <SupplierCategoryGrid
-          v-if="store.categories.length >= 2"
+          v-if="store.categories.length"
           :categories="store.categories"
           @select="selectCategory"
         />

@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { APP_BASE } from '../../../router/base'
 
-// Up to 3 banners with real HTML text over the image. With no banner (or only broken
+// Banners with real HTML text over the image, or finished artwork (no headline), which is shown
+// whole and is clickable all over. With no banner (or only broken
 // images) a branded block with the store's logo and name takes its place.
 const props = defineProps({
   banners: { type: Array, default: () => [] },
@@ -28,6 +29,17 @@ const initials = computed(() =>
   props.storeName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join(''),
 )
 const hasLogo = ref(true)
+// Artwork must not be cropped, so the banner takes the shape of the first image.
+const isArtwork = computed(() => slides.value.length > 0 && slides.value.every((banner) => !banner.headline))
+const artworkRatio = ref(16 / 9)
+
+function onImageLoad(event, index) {
+  const { naturalWidth, naturalHeight } = event.target
+
+  if (index === 0 && naturalWidth && naturalHeight) {
+    artworkRatio.value = naturalWidth / naturalHeight
+  }
+}
 
 function goTo(index) {
   const count = slides.value.length
@@ -117,6 +129,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
   <section
     v-if="slides.length"
     class="sfp-hero"
+    :class="{ 'is-artwork': isArtwork }"
+    :style="isArtwork ? { '--sfp-hero-ratio': artworkRatio } : undefined"
     aria-roledescription="carousel"
     :aria-label="`${storeName} offers`"
     @touchstart.passive="onTouchStart"
@@ -127,26 +141,42 @@ onBeforeUnmount(() => window.clearInterval(timer))
         v-for="(banner, index) in slides"
         :key="banner.desktopImage"
         class="sfp-hero-slide"
-        :class="{ 'is-active': index === activeIndex }"
+        :class="{ 'is-active': index === activeIndex, 'is-image-only': !banner.headline }"
         aria-roledescription="slide"
         :aria-label="`${index + 1} of ${slides.length}`"
         :aria-hidden="index !== activeIndex"
         :inert="index !== activeIndex || undefined"
       >
+        <img
+          v-if="!banner.headline"
+          class="sfp-hero-backdrop"
+          :src="banner.desktopImage"
+          alt=""
+          aria-hidden="true"
+          :loading="index === 0 ? 'eager' : 'lazy'"
+        />
         <picture class="sfp-hero-image">
           <source v-if="banner.mobileImage" media="(max-width: 767px)" :srcset="banner.mobileImage" />
           <img
             :src="banner.desktopImage"
-            alt=""
+            :alt="banner.headline ? '' : `${storeName} banner ${index + 1}`"
             width="1600"
             height="600"
             :loading="index === 0 ? 'eager' : 'lazy'"
             :fetchpriority="index === 0 ? 'high' : 'auto'"
             decoding="async"
+            @load="onImageLoad($event, index)"
             @error="markBroken(banner)"
           />
         </picture>
-        <div class="sfp-hero-copy">
+        <button
+          v-if="!banner.headline"
+          class="sfp-hero-hit"
+          type="button"
+          :aria-label="`Shop ${storeName}`"
+          @click="openBanner(banner)"
+        />
+        <div v-else class="sfp-hero-copy">
           <p v-if="banner.label" class="sfp-eyebrow is-light">{{ banner.label }}</p>
           <h2>{{ banner.headline }}</h2>
           <p v-if="banner.text" class="sfp-hero-text">{{ banner.text }}</p>

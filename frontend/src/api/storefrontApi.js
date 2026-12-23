@@ -240,6 +240,7 @@ function mapStorefront(store = {}) {
       linkedin: store.social?.linkedin || '',
       googleMap: store.social?.google_map || '',
     },
+    companyName: store.company_name || '',
     contact: {
       phone: store.contact?.phone || '',
       email: store.contact?.email || '',
@@ -254,7 +255,7 @@ function mapStorefront(store = {}) {
     isOpen: typeof store.is_open === 'boolean' ? store.is_open : null,
     minimumOrder: Number(store.minimum_order) || 0,
     sellerSince: store.seller_since || '',
-    banners: (store.banners || []).map(mapBanner).filter((banner) => banner.desktopImage && banner.headline),
+    banners: (store.banners || []).map(mapBanner).filter((banner) => banner.desktopImage),
     categories: (store.categories || []).map((category) => ({
       name: category.name,
       count: Number(category.count) || 0,
