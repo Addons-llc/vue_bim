@@ -15,6 +15,8 @@ const props = defineProps({
   priceBounds: { type: Object, default: null },
   filters: { type: Object, required: true },
   hasActiveFilters: { type: Boolean, default: false },
+  // One category's page: the category is picked above the grid, not in the filters.
+  categoryView: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update-filters', 'clear', 'load-more', 'retry', 'select'])
 
@@ -38,13 +40,17 @@ const activeChips = computed(() => {
   const chips = []
 
   if (props.filters.search) chips.push({ key: 'search', label: `“${props.filters.search}”` })
-  if (props.filters.category) chips.push({ key: 'category', label: props.filters.category })
+  if (props.filters.category && !props.categoryView) chips.push({ key: 'category', label: props.filters.category })
   if (props.filters.minPrice !== '') chips.push({ key: 'minPrice', label: `From AED ${props.filters.minPrice}` })
   if (props.filters.maxPrice !== '') chips.push({ key: 'maxPrice', label: `Up to AED ${props.filters.maxPrice}` })
   if (props.filters.inStock) chips.push({ key: 'inStock', label: 'In stock' })
 
   return chips
 })
+// The slider needs a real range; a store without prices has none.
+const priceLimit = computed(() => (props.priceBounds ? Math.ceil(props.priceBounds.max) : 0))
+const hasPriceSlider = computed(() => props.categoryView && priceLimit.value > 0)
+const sliderPrice = computed(() => (maxPriceDraft.value === '' ? priceLimit.value : Number(maxPriceDraft.value)))
 const pricePlaceholder = computed(() => ({
   min: props.priceBounds ? String(Math.floor(props.priceBounds.min)) : '0',
   max: props.priceBounds ? String(Math.ceil(props.priceBounds.max)) : '',
@@ -61,6 +67,12 @@ function removeChip(key) {
 function normalizePrice(value) {
   const number = Number(value)
   return value === '' || value === null || !Number.isFinite(number) || number < 0 ? '' : String(number)
+}
+
+// At the far right the slider means "any price", which also keeps unpriced products listed.
+function commitSlider(event) {
+  const value = Number(event.target.value)
+  update({ minPrice: '', maxPrice: value >= priceLimit.value ? '' : String(value) })
 }
 
 function commitPrice() {
@@ -125,9 +137,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section id="sfp-all-products" class="sfp-section sfp-all" aria-labelledby="sfp-all-title">
+  <section id="sfp-all-products" class="sfp-section sfp-all" :class="{ 'is-category': categoryView }" aria-labelledby="sfp-all-title">
     <div class="sfp-section-head">
-      <h2 id="sfp-all-title">
+      <h2 v-if="categoryView" id="sfp-all-title" class="sfp-category-count" aria-live="polite">
+        <template v-if="!loading"><strong>{{ total }}</strong> {{ total === 1 ? 'product' : 'products' }}</template>
+      </h2>
+      <h2 v-else id="sfp-all-title">
         All Products
         <span class="sfp-count" aria-live="polite">{{ loading ? '' : countLabel }}</span>
       </h2>
@@ -145,7 +160,9 @@ onBeforeUnmount(() => {
           <span v-if="activeChips.length" class="sfp-badge">{{ activeChips.length }}</span>
         </button>
         <label class="sfp-select">
-          <span class="sfp-visually-hidden">Sort products</span>
+          <span :class="categoryView ? 'sfp-sort-label' : 'sfp-visually-hidden'">
+            Sort<span v-if="!categoryView"> products</span>
+          </span>
           <select :value="filters.sort" @change="update({ sort: $event.target.value })">
             <option v-for="option in SORT_OPTIONS" :key="option.value" :value="option.value">
               {{ option.label }}
@@ -184,6 +201,7 @@ onBeforeUnmount(() => {
       >
         <div class="sfp-filters-head">
           <h3 id="sfp-filters-title">Filters</h3>
+          <button v-if="categoryView" class="sfp-link sfp-filters-reset" type="button" @click="emit('clear')">Reset</button>
           <button
             ref="sheetCloseButton"
             class="sfp-icon-btn sfp-sheet-close"
@@ -195,7 +213,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <fieldset v-if="categories.length > 1" class="sfp-filter-group">
+        <fieldset v-if="!categoryView && categories.length > 1" class="sfp-filter-group">
           <legend>Category</legend>
           <label class="sfp-radio">
             <input type="radio" name="sfp-category" :checked="!filters.category" @change="update({ category: '' })" />
@@ -213,7 +231,30 @@ onBeforeUnmount(() => {
           </label>
         </fieldset>
 
-        <fieldset class="sfp-filter-group">
+        <fieldset v-if="categoryView" class="sfp-filter-group">
+          <legend>Availability</legend>
+          <label class="sfp-checkbox is-end">
+            <span>In stock</span>
+            <input type="checkbox" :checked="filters.inStock" @change="update({ inStock: $event.target.checked })" />
+          </label>
+        </fieldset>
+
+        <fieldset v-if="hasPriceSlider" class="sfp-filter-group">
+          <legend>Price</legend>
+          <label class="sfp-price-slider">
+            <span>Up to <strong>AED {{ sliderPrice }}</strong></span>
+            <input
+              type="range"
+              min="0"
+              :max="priceLimit"
+              :value="sliderPrice"
+              @input="maxPriceDraft = $event.target.value"
+              @change="commitSlider"
+            />
+          </label>
+        </fieldset>
+
+        <fieldset v-if="!categoryView" class="sfp-filter-group">
           <legend>Price (AED)</legend>
           <div class="sfp-price-inputs">
             <label>
@@ -242,7 +283,7 @@ onBeforeUnmount(() => {
           </div>
         </fieldset>
 
-        <fieldset class="sfp-filter-group">
+        <fieldset v-if="!categoryView" class="sfp-filter-group">
           <legend>Availability</legend>
           <label class="sfp-checkbox">
             <input type="checkbox" :checked="filters.inStock" @change="update({ inStock: $event.target.checked })" />

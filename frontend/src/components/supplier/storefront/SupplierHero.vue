@@ -10,6 +10,8 @@ const props = defineProps({
   banners: { type: Array, default: () => [] },
   storeName: { type: String, required: true },
   logo: { type: String, default: '' },
+  // Optional welcome message over artwork banners: { label, headline, text, buttonLabel }.
+  copy: { type: Object, default: null },
 })
 const emit = defineEmits(['shop'])
 const router = useRouter()
@@ -129,7 +131,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
   <section
     v-if="slides.length"
     class="sfp-hero"
-    :class="{ 'is-artwork': isArtwork }"
+    :class="{ 'is-artwork': isArtwork, 'has-welcome': isArtwork && copy }"
     :style="isArtwork ? { '--sfp-hero-ratio': artworkRatio } : undefined"
     aria-roledescription="carousel"
     :aria-label="`${storeName} offers`"
@@ -186,6 +188,16 @@ onBeforeUnmount(() => window.clearInterval(timer))
           </button>
         </div>
       </article>
+    </div>
+
+    <div v-if="isArtwork && copy" class="sfp-hero-welcome">
+      <p class="sfp-eyebrow is-light">{{ copy.label }}</p>
+      <h2>{{ copy.headline }}</h2>
+      <p v-if="copy.text">{{ copy.text }}</p>
+      <button class="sfp-btn is-light" type="button" @click="emit('shop')">
+        {{ copy.buttonLabel }}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+      </button>
     </div>
 
     <template v-if="hasControls">

@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getProductReviews } from '../api/reviewApi'
 import { getStorefront, getStorefrontHighlights, getStorefrontProducts } from '../api/storefrontApi'
 import SupplierAbout from '../components/supplier/storefront/SupplierAbout.vue'
+import SupplierCategoryBar from '../components/supplier/storefront/SupplierCategoryBar.vue'
+import SupplierCategoryHeader from '../components/supplier/storefront/SupplierCategoryHeader.vue'
 import SupplierCategoryGrid from '../components/supplier/storefront/SupplierCategoryGrid.vue'
 import SupplierHero from '../components/supplier/storefront/SupplierHero.vue'
 import SupplierProductGrid from '../components/supplier/storefront/SupplierProductGrid.vue'
@@ -12,6 +14,7 @@ import SupplierReviews from '../components/supplier/storefront/SupplierReviews.v
 import SupplierServiceStrip from '../components/supplier/storefront/SupplierServiceStrip.vue'
 import { pageTitle, usePageMeta } from '../composables/usePageMeta'
 import { saveSelectedProduct } from '../data/productSelectionStore'
+import { getStoreBannerCopy } from '../data/storeBannerCopy'
 import { clearStorefrontBrand, setStorefrontBrand, setStorefrontProfile } from '../data/storefrontBrand'
 import { productRoute } from '../utils/productRoute'
 
@@ -77,14 +80,16 @@ function updateFilters(partial, { replace = false } = {}) {
   if (next.sort && next.sort !== 'newest') query.sort = next.sort
 
   if (JSON.stringify(query) === JSON.stringify(route.query)) {
-    return
+    return undefined
   }
 
-  router[replace ? 'replace' : 'push']({ query })
+  return router[replace ? 'replace' : 'push']({ query })
 }
 
 function clearFilters() {
-  updateFilters({ category: '', search: '', minPrice: '', maxPrice: '', inStock: false })
+  // Inside a category, clearing the filters keeps the category itself.
+  const category = isCategoryView.value ? filters.value.category : ''
+  updateFilters({ category, search: '', minPrice: '', maxPrice: '', inStock: false })
 }
 
 async function scrollToProducts() {
@@ -92,9 +97,11 @@ async function scrollToProducts() {
   document.getElementById('sfp-all-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-function selectCategory(category) {
-  updateFilters({ category })
-  scrollToProducts()
+async function selectCategory(category) {
+  // Another category starts afresh, at the top of its own page.
+  await updateFilters({ category, search: '', minPrice: '', maxPrice: '', inStock: false })
+  await nextTick()
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 /* ---------- Loading ---------- */
@@ -252,6 +259,9 @@ const rating = computed(() => {
   }
 })
 const hasProducts = computed(() => Boolean(store.value?.productCount))
+const isCategoryView = computed(() =>
+  hasProducts.value && store.value.categories.some((category) => category.name === filters.value.category),
+)
 const showDiscovery = computed(() => hasProducts.value && !hasActiveFilters.value)
 const featuredTitle = computed(() => (featuredMode.value === 'new' ? 'New Arrivals' : 'Featured Products'))
 const featuredEyebrow = computed(() => (featuredMode.value === 'new' ? 'Just arrived' : 'Selected for you'))
@@ -289,13 +299,15 @@ onMounted(async () => {
 /* ---------- Site header and footer show this store ---------- */
 
 watch(
-  () => (storeStatus.value === 'ready' && store.value ? store.value : null),
-  (value) => {
+  [() => (storeStatus.value === 'ready' && store.value ? store.value : null), storeStatus],
+  ([value]) => {
     if (value) {
       setStorefrontBrand({ logo: value.logo, name: value.name, path: route.path })
       setStorefrontProfile(value)
     } else {
       clearStorefrontBrand()
+      // No flash of the Buy In Minutes logo while the store loads.
+      if (storeStatus.value === 'loading') setStorefrontBrand({})
     }
   },
   { immediate: true },
@@ -433,9 +445,26 @@ onBeforeUnmount(() => {
         </span>
       </p>
 
+      <SupplierCategoryBar
+        v-if="hasProducts && store.categories.length"
+        :categories="store.categories"
+        :active="filters.category"
+        @select="selectCategory"
+      />
+
+      <SupplierCategoryHeader
+        v-if="isCategoryView"
+        :categories="store.categories"
+        :active="filters.category"
+        :store-name="store.name"
+        @select="selectCategory"
+        @home="selectCategory('')"
+      />
+
       <template v-if="showDiscovery">
         <SupplierHero
           :banners="store.banners"
+          :copy="getStoreBannerCopy(store)"
           :store-name="store.name"
           :logo="store.logo"
           @shop="scrollToProducts"
@@ -489,6 +518,7 @@ onBeforeUnmount(() => {
         :price-bounds="priceBounds"
         :filters="filters"
         :has-active-filters="hasActiveFilters"
+        :category-view="isCategoryView"
         @update-filters="updateFilters"
         @clear="clearFilters"
         @load-more="loadProducts({ append: true })"

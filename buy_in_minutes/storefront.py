@@ -349,6 +349,15 @@ def _first(record, fieldnames):
 	return next((record.get(fieldname) for fieldname in fieldnames if record.get(fieldname)), "") if record else ""
 
 
+def _first_public_image(*images):
+	"""The first image shoppers can load: private files answer 403 to anyone not signed in."""
+	return next((image for image in images if image and not str(image).startswith("/private/")), "")
+
+
+def _logos(record, fieldnames):
+	return [record.get(fieldname) for fieldname in fieldnames] if record else []
+
+
 def _time_label(value):
 	if not value:
 		return ""
@@ -538,13 +547,25 @@ def _profile_banners(profile):
 	]
 
 
+def _profile_logo(profile):
+	"""The profile's own logo: an image field with "logo" in its fieldname or label."""
+	return _first_public_image(
+		*(
+			profile.get(field.fieldname)
+			for field in profile.meta.fields
+			if field.fieldtype in ("Attach Image", "Attach")
+			and "logo" in f"{field.fieldname or ''} {field.label or ''}".lower()
+		)
+	)
+
+
 def _website_profile_details(store, supplier_id):
 	"""Banners, social links, contact details and company name from the Supplier Website Profile."""
 	doctype = api._find_supplier_website_profile_doctype()
 	name = _website_profile_name(doctype, store, supplier_id) if doctype else ""
 	links, contact = {}, {}
 	if not name:
-		return {"social": links, "contact": contact, "company_name": "", "banners": []}
+		return {"social": links, "contact": contact, "company_name": "", "banners": [], "logo": ""}
 
 	profile = frappe.get_doc(doctype, name)
 	for field in profile.meta.fields:
@@ -568,6 +589,7 @@ def _website_profile_details(store, supplier_id):
 		"contact": contact,
 		"company_name": _profile_company_name(profile, known_names),
 		"banners": _profile_banners(profile),
+		"logo": _profile_logo(profile),
 	}
 
 
@@ -604,7 +626,11 @@ def _build_profile(identifier):
 		"store_code": (store_row.get("store_code") or store.name) if store else "",
 		"store_name": store_row.get("store_name") or "",
 		"name": store_row.get("store_name") or supplier.get("supplier_name") or supplier_id,
-		"logo": _first(store_row, LOGO_FIELDS) or _first(supplier, SUPPLIER_LOGO_FIELDS),
+		"logo": _first_public_image(
+			*_logos(store_row, LOGO_FIELDS),
+			website_profile["logo"],
+			*_logos(supplier, SUPPLIER_LOGO_FIELDS),
+		),
 		"description": description,
 		"primary_colour": store_row.get("primary_colour") or "",
 		"website": _first(store_row, ("website", "store_website")) or supplier.get("website") or "",
