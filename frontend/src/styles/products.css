@@ -502,6 +502,13 @@
   white-space: nowrap;
 }
 
+.product-card .product-price.is-unavailable,
+.product-card.is-compact .product-price.is-unavailable {
+  color: #6b7280;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .product-price span {
   color: #9ca3af;
   font-size: 12px;

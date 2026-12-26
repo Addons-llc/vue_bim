@@ -3,6 +3,7 @@ import { getImageUrl, mapItemToProduct } from './itemApi'
 import { getProducts } from './productApi'
 import { getSupplierDetails } from './supplierApi'
 import { getSupplierStore } from './supplierStoreApi'
+import { isPriceMissing } from '../data/productPrice'
 
 // Supplier storefront (SupplierDetailsPage). Every list here is filtered to one supplier on
 // the server: see buy_in_minutes/storefront.py.
@@ -39,16 +40,15 @@ async function callStorefront(method, query, legacy) {
   return { legacy: await legacy() }
 }
 
-function isSellable(product) {
-  // Quote-only products have no fixed price; everything else needs one.
-  return (Number(product.price) > 0 || product.customRfqOnly === true)
-    && product.image
+function isListable(product) {
+  return product.image
     && !product.image.includes('grocery-card-image-v3.svg')
     && product.isPublished !== false
 }
 
-function inStockFirst(products) {
-  return [...products].sort((left, right) => Number(left.inStock === false) - Number(right.inStock === false))
+function orderableFirst(products) {
+  const cannotBeOrdered = (product) => Number(product.inStock === false || isPriceMissing(product))
+  return [...products].sort((left, right) => cannotBeOrdered(left) - cannotBeOrdered(right))
 }
 
 function legacyCategories(products) {
@@ -86,7 +86,7 @@ async function loadLegacyStore(supplier) {
       supplier_store: store?.storeCode || store?.id,
     })
     const seen = new Set()
-    const products = loaded.filter((product) => isSellable(product) && !seen.has(product.id) && seen.add(product.id))
+    const products = loaded.filter((product) => isListable(product) && !seen.has(product.id) && seen.add(product.id))
 
     return { found: true, store, details: details || {}, supplierId, products }
   })()
@@ -180,7 +180,7 @@ async function getLegacyProducts(supplier, options) {
   if (options.sort === 'price-asc') products = [...products].sort((left, right) => unpriced(left) - unpriced(right) || priceOf(left) - priceOf(right))
   if (options.sort === 'price-desc') products = [...products].sort((left, right) => unpriced(left) - unpriced(right) || priceOf(right) - priceOf(left))
 
-  products = inStockFirst(products)
+  products = orderableFirst(products)
   const prices = data.products.map(priceOf).filter((price) => price > 0)
 
   return {
@@ -198,7 +198,7 @@ async function getLegacyHighlights(supplier) {
 
   return {
     featuredMode: flagged.length ? 'featured' : 'new',
-    featured: inStockFirst(flagged.length ? flagged : products).slice(0, 8),
+    featured: orderableFirst(flagged.length ? flagged : products).slice(0, 8),
     picks: [],
   }
 }
@@ -285,7 +285,28 @@ export async function getStorefront(supplier) {
 
   const store = response.message
 
-  return store.found ? mapStorefront(store) : { found: false }
+  if (!store.found) {
+    return { found: false }
+  }
+
+  const storefront = mapStorefront(store)
+
+  // A backend from before unpriced products were listed reports such a store as empty.
+  // Its groups and count then come from get_items; the rest of the profile is kept.
+  if (!storefront.productCount) {
+    const legacy = await getLegacyStorefront(supplier).catch(() => null)
+
+    if (legacy?.productCount) {
+      return {
+        ...storefront,
+        categories: legacy.categories,
+        productCount: legacy.productCount,
+        storeType: storefront.storeType || legacy.storeType,
+      }
+    }
+  }
+
+  return storefront
 }
 
 export async function getStorefrontProducts({
@@ -322,6 +343,16 @@ export async function getStorefrontProducts({
 
   const result = response.message
 
+  // Same older backend as in getStorefront(): nothing at all, not even a price range.
+  if (result.found !== false && !Number(result.total) && !result.price_bounds) {
+    const legacy = await getLegacyProducts(supplier, { category, search, minPrice, maxPrice, inStock, sort, start, pageLength })
+      .catch(() => null)
+
+    if (legacy?.found) {
+      return legacy
+    }
+  }
+
   return {
     found: result.found !== false,
     items: await mapProducts(result.items),
@@ -341,6 +372,14 @@ export async function getStorefrontHighlights(supplier) {
   }
 
   const result = response.message
+
+  if (result.found !== false && !result.featured?.items?.length) {
+    const legacy = await getLegacyHighlights(supplier).catch(() => null)
+
+    if (legacy?.featured.length) {
+      return legacy
+    }
+  }
 
   return {
     featuredMode: result.featured?.mode === 'new' ? 'new' : 'featured',

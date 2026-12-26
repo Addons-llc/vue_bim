@@ -5,6 +5,7 @@ import {
   cartQuantityById,
   updateCartProductQuantity,
 } from '../../../data/cartStore'
+import { isPriceMissing } from '../../../data/productPrice'
 import { isProductWishlisted, toggleProductWishlist } from '../../../data/wishlistStore'
 
 // Storefront card: the store name is the page itself, so it is not repeated on each card.
@@ -21,6 +22,7 @@ const priceFormatter = new Intl.NumberFormat('en-AE', { minimumFractionDigits: 0
 const cartQuantity = computed(() => cartQuantityById.value.get(props.product.id) || 0)
 const isWishlisted = computed(() => isProductWishlisted(props.product.id))
 const isRfqOnly = computed(() => props.product.customRfqOnly === true)
+const hasNoPrice = computed(() => isPriceMissing(props.product))
 const hasOptions = computed(() => props.product.hasVariants === true)
 const isOutOfStock = computed(() => props.product.inStock === false)
 const availableQuantity = computed(() => {
@@ -33,7 +35,8 @@ const lowStockLabel = computed(() =>
     : '',
 )
 const canIncreaseQuantity = computed(() =>
-  isRfqOnly.value || availableQuantity.value <= 0 || cartQuantity.value < availableQuantity.value,
+  !hasNoPrice.value
+  && (isRfqOnly.value || availableQuantity.value <= 0 || cartQuantity.value < availableQuantity.value),
 )
 const price = computed(() => Number(props.product.price) || 0)
 // An old price is shown only for a genuine discount.
@@ -66,7 +69,7 @@ function selectProduct() {
 }
 
 function addToCart() {
-  if (isOutOfStock.value && !isRfqOnly.value) {
+  if (hasNoPrice.value || (isOutOfStock.value && !isRfqOnly.value)) {
     return
   }
 
@@ -126,6 +129,7 @@ function decrease() {
         <a href="#" @click.prevent="selectProduct">{{ product.name }}</a>
       </h3>
       <p v-if="isRfqOnly && price <= 0" class="sfp-product-price is-quote">Price on request</p>
+      <p v-else-if="hasNoPrice" class="sfp-product-price is-unavailable">Price unavailable</p>
       <p v-else class="sfp-product-price">
         <span>AED {{ formatPrice(price) }}</span>
         <s v-if="oldPrice" :aria-label="`Was AED ${formatPrice(oldPrice)}`">AED {{ formatPrice(oldPrice) }}</s>
@@ -161,6 +165,9 @@ function decrease() {
         </button>
         <button v-else-if="isRfqOnly" class="sfp-btn is-outline is-block" type="button" @click="addToCart">
           Request quotation
+        </button>
+        <button v-else-if="hasNoPrice" class="sfp-btn is-outline is-block" type="button" @click="selectProduct">
+          View details
         </button>
         <button
           v-else

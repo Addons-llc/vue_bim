@@ -14,6 +14,7 @@ import {
   getEstimatedDeliveryTimeLabel,
   LOCATION_UPDATED_EVENT,
 } from '../api/deliveryEta'
+import { isPriceMissing } from '../data/productPrice'
 import { getSelectedProduct, saveSelectedProduct } from '../data/productSelectionStore'
 import { saveSelectedSupplier } from '../data/supplierSelectionStore'
 import { getProductById, getProductVariants, getProducts } from '../api/productApi'
@@ -181,6 +182,8 @@ const isSelectedSupplierOutOfStock = computed(() =>
 const isSelectedProductUnavailable = computed(() =>
   isOutOfDeliveryRange.value || isSelectedSupplierOutOfStock.value,
 )
+const hasNoPrice = computed(() => isPriceMissing(product.value))
+const canOrderSelectedProduct = computed(() => !isSelectedProductUnavailable.value && !hasNoPrice.value)
 const deliveryStatusMessage = computed(() => {
   if (isCheckingDeliverability.value) {
     return 'Checking delivery availability...'
@@ -207,6 +210,10 @@ const productDetailActionLabel = computed(() => {
 
   if (isOutOfDeliveryRange.value) {
     return 'Not deliverable'
+  }
+
+  if (hasNoPrice.value) {
+    return 'Price unavailable'
   }
 
   return isRfqOnly.value ? 'Request Quotation' : 'Add to cart'
@@ -824,7 +831,7 @@ function openProductDetails(relatedProduct) {
 }
 
 function addSelectedProductToCart() {
-  if (product.value && !isSelectedProductUnavailable.value) {
+  if (product.value && canOrderSelectedProduct.value) {
     addProductToCart({
       ...(selectedSupplierProduct.value || product.value),
       selectedSize: selectedProductSizeLabel.value,
@@ -1105,7 +1112,8 @@ usePageMeta(() =>
             </span>
           </div>
 
-          <p class="pdp-price">
+          <p v-if="hasNoPrice" class="pdp-price">Price unavailable</p>
+          <p v-else class="pdp-price">
             <span>AED</span>
             {{ product.price }}
           </p>
@@ -1224,7 +1232,7 @@ usePageMeta(() =>
         </dl>
 
         <div class="pdp-purchase">
-          <div class="pdp-total">
+          <div v-if="!hasNoPrice" class="pdp-total">
             <span>Total</span>
             <strong>AED {{ product.price }}</strong>
           </div>
@@ -1245,7 +1253,7 @@ usePageMeta(() =>
             <button
               type="button"
               :aria-label="`Increase ${product.name} quantity`"
-              :disabled="isSelectedProductUnavailable"
+              :disabled="!canOrderSelectedProduct"
               @click="addSelectedProductToCart"
             >
               +
@@ -1256,7 +1264,7 @@ usePageMeta(() =>
             class="pdp-action"
             :class="{ 'is-rfq': isRfqOnly }"
             type="button"
-            :disabled="isSelectedProductUnavailable"
+            :disabled="!canOrderSelectedProduct"
             @click="isRfqOnly ? requestQuotationForProduct() : addSelectedProductToCart()"
           >
             {{ productDetailActionLabel }}

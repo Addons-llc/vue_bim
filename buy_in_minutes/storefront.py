@@ -265,11 +265,9 @@ def _load_items(store_name, supplier_id):
 
 	for item in items:
 		name = item.get("name")
-		# Data quality: no duplicates, no photo-less products, and no missing / zero price
-		# (except quote-only products, which are priced through a quotation).
+		# Data quality: no duplicates and no photo-less products. Products without a price are
+		# listed, but the page shows them as "Price unavailable" and they cannot be ordered.
 		if not name or name in seen or not _item_image(item):
-			continue
-		if _item_price(item) <= 0 and not _is_quote_only(item):
 			continue
 		seen.add(name)
 		result.append(_customer_safe(dict(item)))
@@ -278,7 +276,7 @@ def _load_items(store_name, supplier_id):
 
 
 def _storefront_items(store, supplier_id):
-	"""This supplier's sellable products, newest first (get_items orders by modified desc)."""
+	"""This supplier's listed products, newest first (get_items orders by modified desc)."""
 	store_name = store.name if store else None
 	if not store_name and not supplier_id:
 		return []
@@ -290,9 +288,13 @@ def _storefront_items(store, supplier_id):
 	)
 
 
-def _in_stock_first(items):
+def _cannot_be_ordered(item):
+	return _is_out_of_stock(item) or (_item_price(item) <= 0 and not _is_quote_only(item))
+
+
+def _orderable_first(items):
 	# sorted() is stable, so each group keeps its incoming order.
-	return sorted(items, key=_is_out_of_stock)
+	return sorted(items, key=_cannot_be_ordered)
 
 
 def _categories(items):
@@ -703,7 +705,7 @@ def get_storefront_products(
 	if words:
 		items = [item for item in items if _matches_search(item, words)]
 
-	# A price filter leaves out quote-only products, which have no price to compare.
+	# A price filter leaves out quote-only and unpriced products, which have no price to compare.
 	if min_price not in (None, ""):
 		items = [item for item in items if _item_price(item) > 0 and _item_price(item) >= flt(min_price)]
 	if max_price not in (None, ""):
@@ -712,13 +714,13 @@ def get_storefront_products(
 		items = [item for item in items if not _is_out_of_stock(item)]
 
 	sort = sort if sort in SORT_ORDERS else "newest"
-	# Price sorts put quote-only products (no price) after the priced ones.
+	# Price sorts put products without a price after the priced ones.
 	if sort == "price-asc":
 		items = sorted(items, key=lambda item: (_item_price(item) <= 0, _item_price(item)))
 	elif sort == "price-desc":
 		items = sorted(items, key=lambda item: (_item_price(item) <= 0, -_item_price(item)))
 
-	items = _in_stock_first(items)
+	items = _orderable_first(items)
 	start = max(cint(start), 0)
 	page_length = min(max(cint(page_length) or PAGE_LENGTH_DEFAULT, 1), PAGE_LENGTH_MAX)
 
@@ -737,7 +739,7 @@ def _build_highlights(store, supplier_id):
 	mode = "featured"
 	if not featured:
 		featured, mode = list(items), "new"
-	featured = _in_stock_first(featured)[:HIGHLIGHT_LIMIT]
+	featured = _orderable_first(featured)[:HIGHLIGHT_LIMIT]
 	featured_names = {item["name"] for item in featured}
 
 	items_by_name = {item["name"]: item for item in items}
@@ -746,7 +748,7 @@ def _build_highlights(store, supplier_id):
 		for item_code, _quantity in _recent_sales(items_by_name.keys())
 		if item_code in items_by_name and item_code not in featured_names
 	]
-	picks = _in_stock_first(picks)[:HIGHLIGHT_LIMIT]
+	picks = _orderable_first(picks)[:HIGHLIGHT_LIMIT]
 
 	return {
 		"featured": {"mode": mode, "items": featured},

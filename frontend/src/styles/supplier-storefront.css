@@ -534,6 +534,16 @@
   gap: var(--sfp-category-gap);
 }
 
+.sfp-categories {
+  scroll-margin-top: var(--sfp-header-offset, 0px);
+}
+
+.sfp-category-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 28px;
+}
+
 .sfp-category-grid > li {
   flex: 0 0 calc((100% - (var(--sfp-category-columns) - 1) * var(--sfp-category-gap)) / var(--sfp-category-columns));
   min-width: 0;
@@ -756,6 +766,12 @@
 
 .sfp-product-price.is-quote {
   color: var(--sfp-teal);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sfp-product-price.is-unavailable {
+  color: var(--sfp-muted);
   font-size: 15px;
   font-weight: 600;
 }

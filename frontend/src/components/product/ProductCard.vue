@@ -6,6 +6,7 @@ import {
   cartQuantityById,
   updateCartProductQuantity,
 } from '../../data/cartStore'
+import { isPriceMissing } from '../../data/productPrice'
 import {
   isProductWishlisted,
   toggleProductWishlist,
@@ -33,6 +34,7 @@ const priceFormatter = new Intl.NumberFormat('en-AE', {
 const cartQuantity = computed(() => cartQuantityById.value.get(props.product.id) || 0)
 const isWishlisted = computed(() => isProductWishlisted(props.product.id))
 const isRfqOnly = computed(() => props.product.customRfqOnly === true)
+const hasNoPrice = computed(() => isPriceMissing(props.product))
 const availableQuantity = computed(() => {
   const quantity = Number(props.product.customAvailableQty ?? props.product.stockQuantity ?? 0)
 
@@ -55,7 +57,8 @@ const stockLabel = computed(() => {
 })
 // Only cap the quantity when the stock is actually tracked; RFQ items are never capped.
 const canIncreaseQuantity = computed(() =>
-  isRfqOnly.value || availableQuantity.value <= 0 || cartQuantity.value < availableQuantity.value,
+  !hasNoPrice.value
+  && (isRfqOnly.value || availableQuantity.value <= 0 || cartQuantity.value < availableQuantity.value),
 )
 const formattedPrice = computed(() => {
   const price = Number(props.product.price)
@@ -96,7 +99,7 @@ async function updateDeliveryTimeLabel() {
 }
 
 function handleAddToCart() {
-  if (isOutOfStock.value && !isRfqOnly.value) {
+  if (hasNoPrice.value || (isOutOfStock.value && !isRfqOnly.value)) {
     return
   }
 
@@ -226,8 +229,8 @@ watch(
       </div>
 
       <div class="product-footer">
-        <span class="product-price">
-          AED {{ formattedPrice }}
+        <span class="product-price" :class="{ 'is-unavailable': hasNoPrice }">
+          {{ hasNoPrice ? 'Price unavailable' : `AED ${formattedPrice}` }}
         </span>
 
         <div
@@ -248,7 +251,7 @@ watch(
             type="button"
             :aria-label="`Increase ${product.name} quantity`"
             :disabled="!canIncreaseQuantity"
-            :title="canIncreaseQuantity ? '' : 'No more stock available'"
+            :title="canIncreaseQuantity ? '' : hasNoPrice ? 'Price unavailable' : 'No more stock available'"
             @click.stop="increaseCartQuantity"
           >
             +
@@ -262,6 +265,15 @@ watch(
           @click.stop="handleAddToCart"
         >
           <span>Request Quotation</span>
+        </button>
+        <button
+          v-else-if="hasNoPrice"
+          class="add-cart-button"
+          type="button"
+          :aria-label="`View ${product.name} details`"
+          @click.stop="selectProduct"
+        >
+          VIEW DETAILS
         </button>
         <button
           v-else
